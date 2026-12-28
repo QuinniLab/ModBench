@@ -8146,6 +8146,7 @@
   "707265736574000000000016",
   "707265736574000000000017",
   "707265736574000000000018",
+  "707265736574000000000019",
   "70726573657400000000001a",
   "70726573657400000000001b",
   "70726573657400000000001c",
@@ -9760,7 +9761,7 @@
    "conflicts": "d78a7506c6d3",
    "ergo": 2,
    "flea": 0,
-   "name": "SOK-12 dust cover ",
+   "name": "SOK-12 dust cover",
    "recoil": 0,
    "sales": [
     "58330581ace78e27b8b10cee:1::"
@@ -11224,7 +11225,7 @@
    "conflicts": "d78a7506c6d3",
    "ergo": 0,
    "flea": 20,
-   "name": "TangoDown Stubby BGV-MK46K foregrip (FDE)",
+   "name": "TangoDown Stubby BGV-MK46K vertical foregrip (FDE)",
    "recoil": -1.5,
    "sales": [
     "5a7c2eca46aef81a7ca2145d:2::"
@@ -27379,7 +27380,7 @@
    "conflicts": "d78a7506c6d3",
    "ergo": -2,
    "flea": 20,
-   "name": "AI .338 LM Tactical Muzzle Brake ",
+   "name": "AI .338 LM Tactical Muzzle Brake",
    "recoil": -8,
    "sales": [
     "5c0647fdd443bc2504c2d371:3::"
@@ -27405,7 +27406,7 @@
    "conflicts": "d78a7506c6d3",
    "ergo": 0,
    "flea": 0,
-   "name": "AI AXMC AT X Top Rail ",
+   "name": "AI AXMC AT X Top Rail",
    "recoil": 0,
    "sales": [
     "5c0647fdd443bc2504c2d371:4::"
@@ -30951,7 +30952,7 @@
    "conflicts": "d78a7506c6d3",
    "ergo": -2,
    "flea": 20,
-   "name": "TangoDown BGV-QDITI foregrip (FDE)",
+   "name": "TangoDown BGV-QDITI vertical foregrip (FDE)",
    "recoil": -3.5,
    "sales": [
     "5a7c2eca46aef81a7ca2145d:4::"
@@ -34212,7 +34213,7 @@
    "conflicts": "d78a7506c6d3",
    "ergo": 0,
    "flea": 20,
-   "name": "RPD DS Arms buttstock",
+   "name": "RPD DS Arms frame",
    "recoil": 0,
    "sales": [
     "58330581ace78e27b8b10cee:3::"
@@ -34844,7 +34845,7 @@
    "conflicts": "d78a7506c6d3",
    "ergo": 0,
    "flea": 20,
-   "name": "AR-15 Colt early type charging handle ",
+   "name": "AR-15 Colt early type charging handle",
    "recoil": 0,
    "sales": [
     "5935c25fb3acc3127c3d8cd9:1::"
