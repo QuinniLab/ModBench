@@ -1,4 +1,4 @@
-// catalog.py의 홈 계산. 브라우저와 비교 시험에서 같은 함수를 쓴다.
+// catalog.py의 홈·조립 계산. 브라우저와 비교 시험에서 같은 함수를 쓴다.
 import {list, record} from "./data.mjs";
 import {clean} from "./settings.mjs";
 
@@ -203,8 +203,7 @@ function routeNames(files, lang, guns, itemName, traders) {
   };
 }
 
-function cardStats(gun, preset, items, additions) {
-  const stats = preset.properties || {};
+function presetParts(gun, preset, items, additions) {
   const contents = [];
   for (const row of list(preset.containsItems)) {
     const id = row?.item?.id ?? row?.item;
@@ -222,6 +221,12 @@ function cardStats(gun, preset, items, additions) {
       break;
     }
   }
+  return {contents, added};
+}
+
+function cardStats(gun, preset, items, additions) {
+  const stats = preset.properties || {};
+  const {contents, added} = presetParts(gun, preset, items, additions);
   if (!added.length) return {
     ergo: rounded(stats.ergonomics), recoilV: rounded(stats.recoilVertical), recoilH: rounded(stats.recoilHorizontal),
   };
@@ -236,14 +241,19 @@ function cardStats(gun, preset, items, additions) {
   };
 }
 
-export function guns(files, corrections, raw, lang, quests = new Set()) {
-  const {items, itemCategories: categories = {}, fleaMarket} = files.items;
+function context(files, corrections, raw, lang) {
   const index = indexes(files, corrections);
   const itemName = translator(files, "items", lang);
   const traderName = translator(files, "traders", lang);
   const traderNames = Object.fromEntries(Object.entries(files.traders).map(([id, t]) => [id, traderName(t.name ?? "")]));
   const traders = tradersFor(files, index.trades, traderNames);
   const settings = userLevels(clean(raw), traders, maxLevel(files));
+  return {index, itemName, traderNames, traders, settings};
+}
+
+export function guns(files, corrections, raw, lang, quests = new Set()) {
+  const {items, itemCategories: categories = {}, fleaMarket} = files.items;
+  const {index, itemName, traderNames, traders, settings} = context(files, corrections, raw, lang);
   const presets = new Map(), counts = new Map(), guns = [];
   for (const item of Object.values(items)) {
     const base = item.properties?.baseItem;
@@ -268,4 +278,72 @@ export function guns(files, corrections, raw, lang, quests = new Set()) {
     .map(([id, count]) => ({id, count, name: itemName(categories[id].name ?? "")}));
   return {guns, types, traders, names: routeNames(files, lang, guns, itemName, traderNames),
     settings, bartersMissing: !files.barters};
+}
+
+function slotsOf(item, names, items) {
+  return list(item.properties?.slots).filter(s => string(s?.id)).map(s => ({
+    id: s.id, name: names(s.name || s.nameId || ""), required: s.required === true,
+    allowed: list(s.filters?.allowedItems).filter(id => string(id) && list(get(items, id)?.types).includes("mods")),
+  }));
+}
+
+// 한 번에 여러 총을 비교할 때 같은 레벨·언어·자료의 색인만 공유한다.
+export function gunDetails(files, corrections, raw, lang, quests = new Set()) {
+  const {items, fleaMarket} = files.items;
+  const {index, itemName, traderNames, traders, settings} = context(files, corrections, raw, lang);
+  const partIndex = {...index, raids: new Map()};
+  const bareIndex = {trades: new Map(), crafts: new Map(), rewards: new Map(), raids: new Map()};
+  const strings = v => list(v).filter(string);
+  const integer = v => Number.isInteger(v) || typeof v === "boolean" ? v : null;
+
+  return gunId => {
+    const gun = get(items, gunId);
+    const gp = gun?.properties || {};
+    const preset = get(items, gp.defaultPreset || "");
+    if (!list(gun?.types).includes("gun") || !preset) return null;
+    const stats = preset.properties || {};
+    const parts = new Map(), queue = [gunId], seen = new Set(queue);
+    let gunSlots;
+    while (queue.length) {
+      const id = queue.pop();
+      const part = items[id];
+      const slots = slotsOf(part, itemName, items);
+      if (id === gunId) gunSlots = slots;
+      else {
+        const routes = routesFor([part], partIndex, settings, fleaMarket, quests);
+        // 부품별로 반올림하지 않는다. 조립 화면에서 합계를 낸 뒤 반올림한다.
+        parts.set(id, {
+          id, name: itemName(part.name ?? ""), shortName: itemName(part.shortName ?? ""),
+          icon: part.iconLink || part.gridImageLink || null,
+          image: part.image512pxLink || part.gridImageLink || part.iconLink || null,
+          ergo: num(part.ergonomicsModifier), recoil: num(part.recoilModifier), weight: num(part.weight),
+          capacity: integer(part.properties?.capacity), categories: strings(part.categories),
+          conflicts: {items: strings(part.conflictingItems), slots: strings(part.conflictingSlotIds),
+            categories: strings(part.conflictingCategories)},
+          slots, routes, buy: summary(routes), price: bestPrice(routes),
+        });
+      }
+      for (const slot of slots) for (const next of slot.allowed) {
+        if (seen.has(next)) continue;
+        seen.add(next);
+        queue.push(next);
+      }
+    }
+    const {contents, added} = presetParts(gun, preset, items, index.parts.get(gunId));
+    return {
+      gun: {
+        id: gunId, name: itemName(gun.name ?? ""),
+        image: preset.image512pxLink || preset.gridImageLink || gun.gridImageLink || null,
+        ergo: num(gp.ergonomics), recoilV: num(gp.recoilVertical), recoilH: num(gp.recoilHorizontal),
+        weight: num(gun.weight), fireRate: integer(gp.fireRate), slots: gunSlots,
+        price: bestPrice(routesFor([gun], bareIndex, settings, fleaMarket, quests)),
+        presetStats: {ergo: stats.ergonomics ?? null, recoilV: stats.recoilVertical ?? null,
+          recoilH: stats.recoilHorizontal ?? null},
+      },
+      parts: Object.fromEntries(parts), defaultParts: [...contents, ...added.filter(id => parts.has(id))],
+      traders, names: routeNames(files, lang, parts.values(), itemName, traderNames),
+      settings, bartersMissing: !files.barters,
+      quests: {state: "idle", done: quests.size, folders: 0, rev: 0},
+    };
+  };
 }

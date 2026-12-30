@@ -1,4 +1,4 @@
-"""같은 PvE 원본으로 윈도 앱과 웹의 홈 계산을 비교한다. --raw 폴더 또는 --fake로 오프라인 시험."""
+"""같은 PvE 원본으로 홈·조립·공유·설정을 비교한다. --raw 폴더 또는 --fake로 오프라인 시험."""
 
 import argparse
 import json
@@ -37,12 +37,15 @@ def prepare(folder, api):
 
 def cases(catalog, api):
     traders = catalog.traders("en")
-    # 실제 총과 프리셋에 붙은 조건을 우선 골라 완료 전후 경로가 달라지게 한다.
-    offers = [o for item in api.load("items")["items"].values()
-              if set(item.get("types") or []) & {"gun", "preset"}
-              for o in item.get("buyFromTrader") or []]
-    offers.extend(b for rows in (catalog.barter_index() or {}).values() for b in rows)
-    done = list(dict.fromkeys(o["taskUnlock"] for o in offers if isinstance(o, dict) and o.get("taskUnlock")))[:5]
+    # 총·부품 양쪽에서 실제 조건을 골라 완료 전후 경로가 달라지게 한다.
+    def unlocks(types):
+        return [o["taskUnlock"] for item in api.load("items")["items"].values()
+                if set(item.get("types") or []) & types for o in item.get("buyFromTrader") or []
+                if isinstance(o, dict) and o.get("taskUnlock")]
+
+    trades = [b["taskUnlock"] for rows in (catalog.barter_index() or {}).values() for b in rows if b.get("taskUnlock")]
+    guns, mods = unlocks({"gun", "preset"}), unlocks({"mods"})
+    done = list(dict.fromkeys(guns[:2] + mods[:2] + trades + guns + mods))[:5]
     if not done:
         done = ["test-quest"]
     levels = {
@@ -50,12 +53,38 @@ def cases(catalog, api):
         "max": {"playerLevel": catalog.max_player_level(), "traders": {t["id"]: t["maxLevel"] for t in traders}},
         "mixed": {"playerLevel": max(1, catalog.max_player_level() // 2),
                   "traders": {t["id"]: i % t["maxLevel"] + 1 for i, t in enumerate(traders)},
-                  "favorites": ["a", "a", "b"], "recent": ["b", "a"], "setupModes": ["pve"]},
+                  "favorites": ["a", "a", "b"], "recent": ["b", "a"], "setupModes": ["pve"],
+                  "partFavorites": ["a", "b", "a"], "builds": [sample_build()]},
     }
     for label, user in levels.items():
         for lang in ("ko", "en"):
             for quests in ([], done):
                 yield {"case": f"{label}/{lang}/{len(quests)}", "settings": user, "lang": lang, "quests": quests}
+
+
+def sample_build():
+    return {"id": "ab", "name": " Test\t1\n", "gun": "a" * 24, "code": "MB1-a_-", "saved": 1.25}
+
+
+def storage_cases(settings):
+    good = sample_build()
+    entries = [None, False, [], {}, good]
+    for key, values in {
+        "id": ["", "AF", "0" * 64, "a" * 65, 12, None],
+        "gun": ["", "z", False, "a" * 65],
+        "name": [None, "\t \n", "\x00A\x7fB", "\u0085ABC\u00a0", "😀" * 39 + "한글"],
+        "code": ["", "MB1-", "MB1-?", "MB1-a\n", "MB2-" + "a" * 6000, "MB1-" + "a" * 6001, 3],
+        "saved": [False, True, -1, 0, "1", None],
+    }.items():
+        entries.extend({**good, key: v} for v in values)
+    many = [{**good, "id": f"{i:x}"} for i in range(settings.BUILDS_MAX + 1)]
+    users = [None, [], {}, {"builds": entries, "partFavorites": [None, 3, "a", "a", "", "b", "x" * 65]},
+             {"builds": {}, "partFavorites": "a"}, {"builds": [good, {**good, "name": "B"}]},
+             {"playerLevel": False, "traders": {"a": 2}, "recent": ["a"], "favorites": ["b"], "lang": "en"},
+             {"builds": many, "partFavorites": [str(i) for i in range(settings.PART_FAVORITES_MAX + 1)]}]
+    return ({"entries": entries, "users": users},
+            {"entries": [settings.valid_build(b) for b in entries],
+             "users": [settings._view(settings._clean(u)) for u in users]})
 
 
 def differences(a, b, path):
@@ -92,24 +121,49 @@ def compare(tmp, args):
                 (tmp / f"{name}.json").write_bytes(res.content)
     prepare(folder, api)
     tests = list(cases(catalog, api))
-    run = subprocess.run(["node", NODE, folder], input=json.dumps(tests), stdout=subprocess.PIPE,
-                         encoding="utf-8", check=True)
-    results = json.loads(run.stdout)
-    if len(results) != len(tests):
-        raise ValueError("case count")
-    count = 0
-    for test, actual in zip(tests, results):
-        settings.SETTINGS_FILE.parent.mkdir(exist_ok=True)
-        settings.SETTINGS_FILE.write_text(json.dumps(test["settings"]), encoding="utf-8")
-        catalog._quest["done"] = frozenset(test["quests"])
-        expected = catalog.guns(test["lang"])
-        expected.pop("quests")
-        expected["prices"] = [catalog.best_price(g["routes"]) for g in expected["guns"]]
-        for diff in differences(expected, actual, test["case"]):
+    # 한 총씩 양쪽 자료를 대조한다. 같은 결과는 다시 전송하지 않아 큰 부품 목록을 쌓지 않는다.
+    count = details = shares = changed = 0
+    fixed = {}
+
+    def check(label, request, expected):
+        nonlocal count, shares, changed
+        process.stdin.write(json.dumps([request, expected], ensure_ascii=False, separators=(",", ":")) + "\n")
+        process.stdin.flush()
+        result = json.loads(process.stdout.readline())
+        shares += result.get("shares", 0)
+        changed += result.get("changed", 0)
+        if result.get("changed") == 0 and request["lang"] == "en":
+            fixed[expected["gun"]["id"]] = expected["gun"]["name"]
+        problems = result.get("errors", [])
+        if "actual" in result:
+            problems.extend(differences(expected, result["actual"], label))
+        for diff in problems:
             if count < 8:
-                print(diff)
+                print(label, diff)
             count += 1
-    print(f"{len(tests)} cases, {len(results[0]['guns'])} guns, {count} differences")
+
+    with subprocess.Popen(["node", NODE, folder], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          encoding="utf-8") as process:
+        check("settings", *storage_cases(settings))
+        settings.SETTINGS_FILE.parent.mkdir(exist_ok=True)
+        for test in tests:
+            settings.SETTINGS_FILE.write_text(json.dumps(test["settings"]), encoding="utf-8")
+            catalog._quest["done"] = frozenset(test["quests"])
+            expected = catalog.guns(test["lang"])
+            expected.pop("quests")
+            expected["prices"] = [catalog.best_price(g["routes"]) for g in expected["guns"]]
+            check(test["case"], test, expected)
+            for gun in expected["guns"]:
+                gid = gun["id"]
+                check(test["case"] + "/" + gid, {"gun": gid, "lang": test["lang"]}, catalog.gun_detail(gid, test["lang"]))
+                details += 1
+        process.stdin.close()
+        if process.wait() != 0:
+            raise RuntimeError("node")
+    if fixed:
+        print("No changeable part:", ", ".join(fixed.values()))
+    print(f"{len(tests)} cases, {len(expected['guns'])} guns, {details} details, "
+          f"{shares} shares ({changed} modified), {count} differences")
     return int(bool(count))
 
 
