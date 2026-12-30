@@ -1,5 +1,5 @@
 {
-  "_about": "배포마다 '바뀐 점' (버전 → ko/en 줄 목록, 날짜). 디스코드 공지 카드(.github/scripts/discord_release.py)가 그대로 씀. 배포할 때 그 버전을 먼저 적고 태그를 붙임 (태그 시점 파일로 카드를 만듦)",
+  "_about": "배포마다 '바뀐 점' (버전 → ko/en 줄 목록, 날짜). 디스코드 공지 카드(.github/scripts/discord_release.py)가 그대로 씀. 배포할 때 그 버전을 먼저 적고 태그를 붙임 (태그 시점 파일로 카드를 만듦). home_ko/home_en은 홈페이지에 표시할 짧은 바뀐 점 목록임.",
   "0.2.0": {
     "date": "2026-12-05",
     "ko": [
@@ -13,7 +13,9 @@
       "The new-version banner is bigger and easier to notice (it turns red if an update fails)",
       "Settings → About shows the update history of recent versions",
       "Quinni, the QuinniLab character, now appears in empty search results, error messages, Settings and Alerts"
-    ]
+    ],
+    "home_en": ["What's new window after update", "Bigger update banner", "Quinni joins the app"],
+    "home_ko": ["업데이트 뒤 '바뀐 점' 창", "더 눈에 띄는 업데이트 띠", "프로그램 안에 퀴니 등장"]
   },
   "0.1.1": {
     "date": "2026-12-03",
