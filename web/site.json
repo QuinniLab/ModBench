@@ -1,0 +1,12 @@
+{
+  "base": "/tarkov/modbench/app/",
+  "download": "https://github.com/QuinniLab/ModBench/releases/latest",
+  "repo": "https://github.com/QuinniLab/ModBench",
+  "webReady": false,
+  "newsMaxLines": 3,
+  "newsEnMaxChars": 30,
+  "intro": {
+    "ko": "부품을 사기 전에 먼저 끼워 보고, 지금 살 수 있는지까지 한 화면에.",
+    "en": "Fit weapon parts before you buy them — and see if you can buy them now."
+  }
+}

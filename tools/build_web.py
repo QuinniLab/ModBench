@@ -1,0 +1,94 @@
+"""웹 준비 중 페이지와 홈페이지용 소식 파일을 만든다."""
+
+import argparse
+import html
+import json
+import re
+import shutil
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parent.parent
+WEB = ROOT / "web"
+OUTPUT = ROOT / "build" / "web"
+
+
+def read_json(path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def make_news(site, releases):
+    versions = []
+    for version, entry in releases.items():
+        if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+            continue
+        # 예전 배포에는 홈페이지용 항목이 없을 수 있다.
+        if not isinstance(entry, dict) or not ("home_en" in entry or "home_ko" in entry):
+            continue
+        for key in ("home_en", "home_ko"):
+            lines = entry.get(key)
+            if not isinstance(lines, list) or not 1 <= len(lines) <= site["newsMaxLines"]:
+                raise ValueError(f"{version} {key}: 1~{site['newsMaxLines']}줄 필요")
+            for line in lines:
+                if not isinstance(line, str) or not line.strip() or line.splitlines() != [line]:
+                    raise ValueError(f"{version} {key}: 비어 있거나 줄바꿈이 있는 줄")
+                if key == "home_en" and len(line) > site["newsEnMaxChars"]:
+                    raise ValueError(f"{version} {key}: {site['newsEnMaxChars']}자 초과: {line!r}")
+        versions.append(version)
+
+    if not versions:
+        raise ValueError("release_notes.json에 홈페이지용 소식이 없음")
+    version = max(versions, key=lambda value: tuple(map(int, value.split("."))))
+    entry = releases[version]
+    return {
+        "schema": 1,
+        "version": version,
+        "date": entry["date"],
+        "news": {"en": entry["home_en"], "ko": entry["home_ko"]},
+        "intro": site["intro"],
+        "download": site["download"],
+        "webReady": site["webReady"],
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check", action="store_true")
+    args = parser.parse_args()
+    try:
+        site = read_json(WEB / "site.json")
+        dictionaries = {lang: read_json(WEB / "i18n" / f"{lang}.json") for lang in ("ko", "en")}
+        if dictionaries["ko"].keys() != dictionaries["en"].keys():
+            raise ValueError("ko/en 사전 이름표 다름")
+        news = make_news(site, read_json(ROOT / "data" / "release_notes.json"))
+        base = site["base"]
+        # 출력 경로가 build/web 밖으로 벗어나지 않도록 제한한다.
+        if not re.fullmatch(r"/(?:[a-zA-Z0-9_-]+/)+", base):
+            raise ValueError("base는 슬래시로 시작하고 끝나는 절대 경로여야 함")
+        # JSON 속 HTML 종료 태그와 스크립트 시작 구문을 막는다.
+        payload = json.dumps({"site": site, "dictionaries": dictionaries, "news": news}, ensure_ascii=False)
+        payload = payload.replace("<", "\\u003c")
+        page = (WEB / "index.html").read_text(encoding="utf-8")
+        page = page.replace("{{BASE}}", html.escape(base, quote=True)).replace("{{PAGE_DATA}}", payload)
+        assets = [WEB / "style.css", WEB / "app.js",
+                  ROOT / "app/static/icons/ModBench.svg", ROOT / "app/static/icons/favicon.svg",
+                  ROOT / "app/static/quinni/quinni-hello.png"]
+        for asset in assets:
+            if not asset.is_file():
+                raise ValueError(f"필요한 파일 없음: {asset.name}")
+        if not args.check:
+            output = OUTPUT / base.strip("/")
+            output.mkdir(parents=True, exist_ok=True)
+            (output / "index.html").write_text(page, encoding="utf-8")
+            (output / "news.json").write_text(json.dumps(news, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            for asset in assets:
+                shutil.copyfile(asset, output / asset.name)
+        print(f"OK: 웹 소식 {news['version']}")  # i18n-ok
+        return 0
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        print(f"웹 빌드 실패: {exc}")  # i18n-ok
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
