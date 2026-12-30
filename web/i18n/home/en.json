@@ -1,0 +1,17 @@
+{
+  "soon": "The weapon builder is coming to the web.",
+  "quests": "The web version cannot read completed quests yet. Prices and availability assume no completed quests.",
+  "chipHint": "Set your player and trader levels",
+  "auto": "Auto (browser language · {lang})",
+  "ko": "한국어",
+  "en": "English",
+  "data": "Data from tarkov.dev",
+  "wiki": "Wiki corrections",
+  "license": "CC BY-NC-SA 3.0",
+  "memory": "Data cannot be stored. It is available only in this tab.",
+  "unsaved": "Settings cannot be saved. Changes will only last in this tab.",
+  "recovered": "The damaged settings were preserved separately. Invalid values were reset.",
+  "partial": "Could not refresh some data ({files}).",
+  "checked": "tarkov.dev · Checked {time}",
+  "failed": "Refresh failed. Showing previous data. ({files})"
+}
