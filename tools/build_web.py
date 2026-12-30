@@ -1,4 +1,4 @@
-"""웹 준비 중 페이지와 홈페이지용 소식 파일을 만든다."""
+"""웹 준비 중 페이지(기본) 또는 PvE 홈(--app)과 홈페이지용 소식 파일을 만든다."""
 
 import argparse
 import html
@@ -51,9 +51,76 @@ def make_news(site, releases):
     }
 
 
+def home_markup(base):
+    # 윈도 앱의 구간 경계를 확인하면서 가져온다. 틀이 바뀌면 조용히 빈 화면을 만들지 않는다.
+    source = (ROOT / "app/templates/index.html").read_text(encoding="utf-8")
+
+    def section(start, end):
+        pos = source.index(start)
+        return source[pos:source.index(end, pos) + len(end)]
+
+    header = section("<header", "</header>")
+    header = (header[:header.index('<div class="mode-switch"')]
+              + section('<button id="progressChip"', "</button>")
+              + header[header.index('<button id="settingsBtn"'):])
+    home = section('<main id="home"', "</main>")
+    home = home.replace(section('<section class="recent builds"', "</section>"), "")
+    settings = section('<dialog class="settings" id="settings"', "</dialog>")
+    settings = "\n".join(line for line in settings.splitlines() if 'data-tab="about"' not in line)
+    setup = section('<dialog class="settings setup" id="setupDialog"', "</dialog>")
+    mini = section('<dialog class="settings mini"', "</dialog>")
+    footer = section("<footer", "</footer>")
+    markup = "\n".join([header, home, '<div id="build" hidden></div>', settings, setup, mini, footer])
+    markup = re.sub(r"<!--.*?-->", "", markup, flags=re.S)
+    markup = re.sub(r"{{ static_url\('([\w./-]+)'\) }}", base + r"static/\1", markup)
+    return re.sub(r"{{ t\('([\w.]+)'\) }}", r"[[\1]]", markup)
+
+
+def make_app(site, base, dictionaries):
+    markup = home_markup(base)
+    bundles = {}
+    for lang in ("ko", "en"):
+        bundle = read_json(ROOT / "app/i18n" / f"{lang}.json")
+        bundle["web"] = read_json(WEB / "i18n/home" / f"{lang}.json")
+        bundle["web"]["download"] = dictionaries[lang]["download"]
+        bundle["settings"]["langAuto"] = bundle["web"]["auto"]
+        bundle["settings"]["chipHint"] = bundle["web"]["chipHint"]
+        for key in re.findall(r"\[\[([\w.]+)\]\]", markup):
+            text = bundle
+            for part in key.split("."):
+                text = text[part]
+            if not isinstance(text, str):
+                raise ValueError(key)
+        bundles[lang] = bundle
+    def labels(lang):
+        return {key: set(re.findall(r"\{\w+\}", text)) for key, text in bundles[lang]["web"].items()}
+
+    if labels("ko") != labels("en"):
+        raise ValueError("웹 홈 ko/en 사전 이름표 다름")
+    payload = {"dictionaries": bundles, "base": base, "download": site["download"],
+               "corrections": read_json(ROOT / "data/corrections.json")}
+    page = (WEB / "home.html").read_text(encoding="utf-8")
+    page = page.replace("{{HOME}}", markup).replace("{{BASE}}", base)
+    if "{{" in page.replace("{{PAGE_DATA}}", ""):
+        raise ValueError("웹 홈에 채우지 않은 부분이 있음")
+    page = page.replace("{{PAGE_DATA}}", json.dumps(payload, ensure_ascii=False).replace("<", "\\u003c"))
+    assets = {name: WEB / name for name in ("home.css", "start.mjs", "data.mjs", "cache.mjs", "catalog.mjs", "settings.mjs")}
+    for name in ("i18n.js", "home.js", "style.css", "icons/ModBench.svg", "icons/favicon.svg",
+                 "quinni/quinni-hello.png", "quinni/quinni-error.png", "quinni/quinni-empty.png", "quinni/quinni-chibi.png"):
+        assets["static/" + name] = ROOT / "app/static" / name
+    # 웹은 언어를 바꿀 때 메모리의 레벨·즐겨찾기도 보존하도록 새로고침 없이 다시 그린다.
+    script = (ROOT / "app/static/settings.js").read_text(encoding="utf-8")
+    script = script[:script.index("\n{\n  const reopen = sessionStorage.getItem(REOPEN_KEY);")]
+    start = script.index('        sessionStorage.setItem(REOPEN_KEY, "general");')
+    script = script[:start] + script[script.index("      } catch", start):]
+    script = re.sub(r"^const REOPEN_KEY = .*\n", "", script, flags=re.M)
+    return page, assets, {"static/settings.js": script + "\n"}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true")
+    parser.add_argument("--app", action="store_true")
     args = parser.parse_args()
     try:
         site = read_json(WEB / "site.json")
@@ -63,8 +130,9 @@ def main():
         news = make_news(site, read_json(ROOT / "data" / "release_notes.json"))
         base = site["base"]
         # 출력 경로가 build/web 밖으로 벗어나지 않도록 제한한다.
-        if not re.fullmatch(r"/(?:[a-zA-Z0-9_-]+/)+", base):
-            raise ValueError("base는 슬래시로 시작하고 끝나는 절대 경로여야 함")
+        if not re.fullmatch(r"(?:/[a-zA-Z0-9_-]+)+/?", base):
+            raise ValueError("base는 슬래시로 시작하는 절대 경로여야 함")
+        base = base.removesuffix("/") + "/"
         # JSON 속 HTML 종료 태그와 스크립트 시작 구문을 막는다.
         payload = json.dumps({"site": site, "dictionaries": dictionaries, "news": news}, ensure_ascii=False)
         payload = payload.replace("<", "\\u003c")
@@ -73,7 +141,11 @@ def main():
         assets = [WEB / "style.css", WEB / "app.js",
                   ROOT / "app/static/icons/ModBench.svg", ROOT / "app/static/icons/favicon.svg",
                   ROOT / "app/static/quinni/quinni-hello.png"]
-        for asset in assets:
+        assets = {asset.name: asset for asset in assets}
+        generated = {}
+        if args.app:
+            page, assets, generated = make_app(site, base, dictionaries)
+        for asset in assets.values():
             if not asset.is_file():
                 raise ValueError(f"필요한 파일 없음: {asset.name}")
         if not args.check:
@@ -81,8 +153,11 @@ def main():
             output.mkdir(parents=True, exist_ok=True)
             (output / "index.html").write_text(page, encoding="utf-8")
             (output / "news.json").write_text(json.dumps(news, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-            for asset in assets:
-                shutil.copyfile(asset, output / asset.name)
+            for name, asset in assets.items():
+                (output / name).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(asset, output / name)
+            for name, text in generated.items():
+                (output / name).write_text(text, encoding="utf-8")
         print(f"OK: 웹 소식 {news['version']}")  # i18n-ok
         return 0
     except (OSError, ValueError, KeyError, TypeError) as exc:
