@@ -2,26 +2,33 @@
 import assert from "node:assert/strict";
 import {existsSync, readFileSync, writeFileSync} from "node:fs";
 import {join} from "node:path";
+import {createInterface} from "node:readline";
+import {isDeepStrictEqual} from "node:util";
+import {createContext, runInContext} from "node:vm";
 import {FILES, OPTIONAL, VERSION, prepare, download} from "../web/data.mjs";
 import {dataCache} from "../web/cache.mjs";
-import {guns, bestPrice} from "../web/catalog.mjs";
-import {clean, language, preferences} from "../web/settings.mjs";
+import {guns, gunDetails, bestPrice} from "../web/catalog.mjs";
+import {clean, language, preferences, changeBuild, validBuild, BUILDS_MAX} from "../web/settings.mjs";
 
 const read = path => JSON.parse(readFileSync(path, "utf8").replace(/^\uFEFF/, ""));
 const corrections = read(new URL("../data/corrections.json", import.meta.url));
 
 function fixture() {
+  const a = "a".repeat(24), m = "d".repeat(24), n = "e".repeat(24);
   return {
     items: {
       items: {
-        a: {id: "a", name: "a Name", shortName: "a ShortName", types: ["gun"], categories: ["cat"],
+        [a]: {id: a, name: "a Name", shortName: "a ShortName", types: ["gun"], categories: ["cat"],
           properties: {defaultPreset: "b", ergonomics: 30, recoilVertical: 50, recoilHorizontal: 80,
-            slots: [{filters: {allowedItems: ["m", "n"]}}]}},
-        b: {id: "b", types: ["preset"], properties: {baseItem: "a", ergonomics: 2.675, recoilVertical: 3.125},
+            slots: [{id: "seat", nameId: "seat", required: true, filters: {allowedItems: [m, n, "b", "gone"]}}]}},
+        b: {id: "b", types: ["preset"], properties: {baseItem: a, ergonomics: 2.675, recoilVertical: 3.125},
           buyFromTrader: [{trader: "s", minTraderLevel: 2, priceRUB: 20.5}, {trader: "s", taskUnlock: "q", priceRUB: 11}],
           minLevelForFlea: 16, avg24hPrice: 25},
-        c: {id: "c", types: ["preset"], properties: {baseItem: "a"}, buyFromTrader: [{trader: "s", priceRUB: 50}]},
-        m: {id: "m", types: ["mods"], recoilModifier: -5, ergonomicsModifier: -2},
+        c: {id: "c", types: ["preset"], properties: {baseItem: a}, buyFromTrader: [{trader: "s", priceRUB: 50}]},
+        [m]: {id: m, types: ["mods"], recoilModifier: -5, ergonomicsModifier: -2, weight: 0.064,
+          name: "m Name", buyFromTrader: [{trader: "s", taskUnlock: "q", priceRUB: 12.5}],
+          properties: {slots: [{id: "child", filters: {allowedItems: [n]}}]}},
+        [n]: {id: n, types: ["mods"], weight: 0.007, properties: {capacity: 30}, conflictingItems: ["other", 2]},
         event: {id: "event", categories: ["eventCat"]},
       },
       itemCategories: {cat: {parent: "5422acb9af1c889c16000029", name: "cat Name"}, eventCat: {normalizedName: "quest-item"}},
@@ -31,10 +38,10 @@ function fixture() {
     items_ko: {"a Name": null, "a ShortName": "ㄱ"},
     traders: {s: {name: "S", normalizedName: "skier", levels: [{level: 1}, {level: 2, requiredPlayerLevel: 10}]}},
     traders_en: {S: "Shop"}, traders_ko: {S: null},
-    tasks: {tasks: {q: {trader: "s", finishRewards: {items: [{item: "a"}, {item: "b"}]}}}},
+    tasks: {tasks: {q: {trader: "s", finishRewards: {items: [{item: a}, {item: "b"}]}}}},
     tasks_ko: {"q name": null}, tasks_en: {"q name": "Task"},
     barters: [{trader: "s", offeredItem: {item: "b"}, requiredItems: [{item: "event"}]},
-      {trader: "s", offeredItem: {item: "c"}, requiredItems: [{item: "m", count: 2}]}],
+      {trader: "s", offeredItem: {item: "c"}, requiredItems: [{item: m, count: 2}]}],
     crafts: [3, 2].map(level => ({level, station: "h", productItem: {item: "b"}})),
     hideout: {h: {name: "H"}}, hideout_ko: {H: null}, hideout_en: {H: "Station"},
     maps_ko: {who: null}, maps_en: {who: "Test"},
@@ -131,10 +138,11 @@ async function offline() {
   assert.equal(bestPrice(first({}, new Set(["q"])).routes).price, 11);
   assert.deepEqual(first().routes.map(r => r.kind), ["trader", "barter", "flea", "craft", "quest"]);
   assert.equal(first().routes[3].level, 2);
+  const a = first().id, m = "d".repeat(24);
   const corrected = guns(files, {
-    presetParts: {items: [{item: "a", add: "m"}]},
-    excludeBarters: {items: [{trader: "s", offered: "c", requires: ["m"]}]},
-    raidSources: {items: [{item: "a", who: "who"}]},
+    presetParts: {items: [{item: a, add: m}]},
+    excludeBarters: {items: [{trader: "s", offered: "c", requires: [m]}]},
+    raidSources: {items: [{item: a, who: "who"}]},
   }, {}, "ko");
   assert.equal(corrected.guns[0].recoilV, 48);
   assert.equal(corrected.guns[0].ergo, 28);
@@ -152,25 +160,147 @@ async function offline() {
   assert.equal(language("ko", "en", "en"), "ko");
   assert.deepEqual(clean({recent: ["a", "b", "a", 1]}).recent, ["a", "b"]);
   const broken = new Map([["modbench:settings", "{"]]);
-  const prefs = preferences(() => ({getItem: k => broken.get(k) ?? null, setItem: (k, v) => broken.set(k, v)}));
+  const prefs = preferences(() => ({getItem: k => broken.get(k) ?? null, setItem: (k, v) => broken.set(k, v)}), fn => fn());
+  await prefs.ready;
   assert.equal(prefs.problem, "recovered");
   assert.ok([...broken.values()].includes("{"));
   const blocked = preferences(() => { throw new Error(); });
-  blocked.update(() => ({playerLevel: 4}));
+  await blocked.update(() => ({playerLevel: 4}));
   assert.equal(blocked.value.playerLevel, 4);
   assert.equal(blocked.problem, "unsaved");
+  await storageChecks();
   console.log("OK: offline");
+}
+
+async function storageChecks() {
+  const key = "modbench:settings";
+  const old = {playerLevel: 21, favorites: ["a"], recent: ["b"], lang: "ko", extra: 1};
+  const data = new Map([[key, JSON.stringify(old)]]);
+  let pending = Promise.resolve(), blocked = false;
+  const lock = fn => {
+    const result = pending.then(fn);
+    pending = result.catch(() => {});
+    return result;
+  };
+  const store = () => ({
+    getItem: k => data.get(k) ?? null,
+    setItem(k, v) {
+      if (blocked) throw new Error();
+      data.set(k, v);
+    },
+  });
+  const a = preferences(store, lock), b = preferences(store, lock);
+  const entry = {name: "A", gun: "a", code: "MB1-test"};
+  const write = (tab, body, original, remove = false) =>
+    tab.update(s => changeBuild(s, body, remove, original), true);
+  const [first, second] = await Promise.all([write(a, entry), write(b, entry)]);
+  assert.equal(second.builds.length, 2);
+  for (const [k, v] of Object.entries(old)) assert.deepEqual(JSON.parse(data.get(key))[k], v);
+  const original = first.builds[0];
+  await write(b, {...original, name: "B"}, original);
+  await assert.rejects(write(a, original, original), /conflict/);
+  await assert.rejects(write(a, original, original, true), /conflict/);
+  const before = data.get(key);
+  blocked = true;
+  await assert.rejects(write(a, entry), /unsaved/);
+  await a.update(() => ({playerLevel: 23}));
+  await a.update(() => ({favorites: ["b"]}));
+  assert.equal(a.value.playerLevel, 23);
+  assert.equal(data.get(key), before);
+  blocked = false;
+  await write(b, entry);
+  assert.equal((await a.update(() => ({partFavorites: ["p"]}))).builds.length, 3);
+  assert.equal(JSON.parse(data.get(key)).playerLevel, 23);
+  const many = Array.from({length: BUILDS_MAX}, (_, i) => ({...entry, id: i.toString(16), saved: 1}));
+  data.set(key, JSON.stringify({builds: many}));
+  await assert.rejects(write(a, entry), /full/);
+  const full = await write(a, {...many[3], name: "B"}, many[3]);
+  assert.equal(full.builds.length, BUILDS_MAX);
+  assert.equal(full.builds[0].name, "B");
+  assert.equal((await write(a, full.builds[0], full.builds[0], true)).builds.length, BUILDS_MAX - 1);
+  const damaged = JSON.stringify({builds: [original, {code: "bad"}]});
+  data.set(key, damaged);
+  blocked = true;
+  await assert.rejects(write(a, entry), /unsaved/);
+  assert.equal(data.get(key), damaged);
+  blocked = false;
+  assert.equal((await write(a, entry)).builds.length, 2);
+  assert.ok([...data.values()].includes(damaged));
+}
+
+// 화면 등록에 필요한 빈 요소만 제공하고 조립·공유 함수는 윈도 앱 파일 전체에서 그대로 실행한다.
+function screen() {
+  const ctx = createContext({TextEncoder, TextDecoder, btoa, atob, el: () => ({}), $: () => ({}),
+    document: {body: {append() {}}}, window: {addEventListener() {}}});
+  for (const file of ["builder.js", "builds.js"]) {
+    runInContext(readFileSync(new URL("../app/static/" + file, import.meta.url), "utf8"), ctx, {filename: file});
+  }
+  const builder = runInContext("builder", ctx);
+  return {
+    codes(detail) {
+      builder.data = detail;
+      builder.build = ctx.fillDefault();
+      const result = [ctx.buildCode()];
+      const rows = ctx.treeRows(builder.build);
+      for (const row of rows) {
+        const part = row.slot.allowed.find(id => id !== row.partId && !ctx.conflictWith(row.path, detail.parts[id]));
+        if (!part) continue;
+        builder.build = ctx.withPart(row.path, part);
+        return [...result, ctx.buildCode()];
+      }
+      const filled = rows.find(row => row.partId);
+      if (filled) {
+        builder.build = ctx.withPart(filled.path, null);
+        result.push(ctx.buildCode());
+      }
+      return result;
+    },
+    accepts(code) {
+      const read = ctx.readCode(code);
+      return read && read.gun === builder.data.gun.id && !ctx.applyEntries(read.entries) && ctx.buildCode() === code;
+    },
+  };
+}
+
+async function compare(files) {
+  const desktop = screen(), web = screen();
+  let detail;
+  for await (const line of createInterface({input: process.stdin, crlfDelay: Infinity})) {
+    const [request, expected] = JSON.parse(line);
+    const result = {errors: []};
+    let actual;
+    if (request.entries) {
+      actual = {entries: request.entries.map(validBuild), users: request.users.map(clean)};
+    } else if (request.case) {
+      const args = [files, corrections, request.settings, request.lang, new Set(request.quests)];
+      const home = guns(...args);
+      actual = {...home, prices: home.guns.map(g => bestPrice(g.routes))};
+      detail = gunDetails(...args);
+    } else {
+      actual = detail(request.gun);
+      if (actual && expected) {
+        if (!isDeepStrictEqual(Object.keys(expected.parts), Object.keys(actual.parts))) result.errors.push("parts order");
+        const left = desktop.codes(expected), right = web.codes(actual);
+        if (left.length === 1 && expected.gun.slots.some(s => s.allowed.length)) result.errors.push("no modified build");
+        if (!isDeepStrictEqual(left, right)) result.errors.push("share codes");
+        for (let i = 0; i < left.length; i++) {
+          if (!web.accepts(left[i]) || !desktop.accepts(right[i])) result.errors.push("share import " + i);
+        }
+        result.shares = left.length;
+        result.changed = left.length - 1;
+      }
+    }
+    if (!isDeepStrictEqual(actual, expected)) result.actual = actual;
+    process.stdout.write(JSON.stringify(result) + "\n");
+  }
 }
 
 const [, , arg, dest] = process.argv;
 if (!arg) await offline();
 else if (arg === "--fixture") {
-  for (const [name, data] of Object.entries(fixture())) writeFileSync(join(dest, name + ".json"), JSON.stringify({data}));
+  const raw = fixture();
+  raw.items.items.b.containsItems = [{item: {id: "d".repeat(24)}}, {item: "e".repeat(24)}];
+  for (const [name, data] of Object.entries(raw)) writeFileSync(join(dest, name + ".json"), JSON.stringify({data}));
 } else {
-  const files = fromFolder(arg);
-  const results = read(0).map(({settings, lang, quests}) => {
-    const home = guns(files, corrections, settings, lang, new Set(quests));
-    return {...home, prices: home.guns.map(g => bestPrice(g.routes))};
-  });
-  process.stdout.write(JSON.stringify(results));
+  await compare(fromFolder(arg));
 }

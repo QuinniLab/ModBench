@@ -1,4 +1,4 @@
-"""웹 준비 중 페이지(기본) 또는 PvE 홈(--app)과 홈페이지용 소식 파일을 만든다."""
+"""웹 준비 중 페이지(기본) 또는 PvE 웹 앱(--app)과 홈페이지용 소식 파일을 만든다."""
 
 import argparse
 import html
@@ -56,33 +56,53 @@ def home_markup(base):
     source = (ROOT / "app/templates/index.html").read_text(encoding="utf-8")
 
     def section(start, end):
+        if source.count(start) != 1:
+            raise ValueError(start)
         pos = source.index(start)
-        return source[pos:source.index(end, pos) + len(end)]
+        result = source[pos:source.index(end, pos) + len(end)]
+        if result.count(start.split()[0]) != 1:
+            raise ValueError(end)
+        return result
 
     header = section("<header", "</header>")
+    if not (header.index('<div class="mode-switch"') < header.index('<button id="progressChip"')
+            < header.index('<button id="settingsBtn"')):
+        raise ValueError("header")
     header = (header[:header.index('<div class="mode-switch"')]
               + section('<button id="progressChip"', "</button>")
               + header[header.index('<button id="settingsBtn"'):])
     home = section('<main id="home"', "</main>")
-    home = home.replace(section('<section class="recent builds"', "</section>"), "")
+    build = section('<main id="build" hidden>', "</main>")
+    recommend = section('<button type="button" class="btn bar-ctl primary" id="bRecommend">', "</button>")
+    if recommend not in build:
+        raise ValueError("bRecommend")
+    build = build.replace(recommend, "")
     settings = section('<dialog class="settings" id="settings"', "</dialog>")
-    settings = "\n".join(line for line in settings.splitlines() if 'data-tab="about"' not in line)
+    settings, removed = re.subn(r'^\s*<(button|div) [^>]*data-tab="about"[^>]*>[^<]*</\1>$', "", settings, flags=re.M)
+    if removed != 2:
+        raise ValueError("settings.about")
     setup = section('<dialog class="settings setup" id="setupDialog"', "</dialog>")
     mini = section('<dialog class="settings mini"', "</dialog>")
     footer = section("<footer", "</footer>")
-    markup = "\n".join([header, home, '<div id="build" hidden></div>', settings, setup, mini, footer])
+    markup = "\n".join([header, home, build, settings, setup, mini, footer])
+    for element in ("brand", "search", "progressChip", "settingsBtn", "recent", "types", "sort", "onlyBuyable",
+                    "count", "grid", "setClose", "setGeneral", "setProgress", "setupStart", "setupBody",
+                    "dataMsg", "refreshBtn", "builds", "bBack", "bSave", "bShare", "bReset", "bClear", "bBody", "bTree", "bPick",
+                    "bTitle", "bSavedName", "bMsg", "bImg", "bStats", "bInfo", "bSum",
+                    "miniDialog", "miniClose", "miniTitle", "miniBody"):
+        if markup.count(f'id="{element}"') != 1:
+            raise ValueError(element)
     markup = re.sub(r"<!--.*?-->", "", markup, flags=re.S)
     markup = re.sub(r"{{ static_url\('([\w./-]+)'\) }}", base + r"static/\1", markup)
     return re.sub(r"{{ t\('([\w.]+)'\) }}", r"[[\1]]", markup)
 
 
-def make_app(site, base, dictionaries):
+def make_app(base):
     markup = home_markup(base)
     bundles = {}
     for lang in ("ko", "en"):
         bundle = read_json(ROOT / "app/i18n" / f"{lang}.json")
         bundle["web"] = read_json(WEB / "i18n/home" / f"{lang}.json")
-        bundle["web"]["download"] = dictionaries[lang]["download"]
         bundle["settings"]["langAuto"] = bundle["web"]["auto"]
         bundle["settings"]["chipHint"] = bundle["web"]["chipHint"]
         for key in re.findall(r"\[\[([\w.]+)\]\]", markup):
@@ -97,7 +117,7 @@ def make_app(site, base, dictionaries):
 
     if labels("ko") != labels("en"):
         raise ValueError("웹 홈 ko/en 사전 이름표 다름")
-    payload = {"dictionaries": bundles, "base": base, "download": site["download"],
+    payload = {"dictionaries": bundles, "base": base,
                "corrections": read_json(ROOT / "data/corrections.json")}
     page = (WEB / "home.html").read_text(encoding="utf-8")
     page = page.replace("{{HOME}}", markup).replace("{{BASE}}", base)
@@ -105,15 +125,31 @@ def make_app(site, base, dictionaries):
         raise ValueError("웹 홈에 채우지 않은 부분이 있음")
     page = page.replace("{{PAGE_DATA}}", json.dumps(payload, ensure_ascii=False).replace("<", "\\u003c"))
     assets = {name: WEB / name for name in ("home.css", "start.mjs", "data.mjs", "cache.mjs", "catalog.mjs", "settings.mjs")}
-    for name in ("i18n.js", "home.js", "style.css", "icons/ModBench.svg", "icons/favicon.svg",
+    for name in ("i18n.js", "home.js", "builder.js", "builds.js", "style.css", "icons/ModBench.svg", "icons/favicon.svg",
                  "quinni/quinni-hello.png", "quinni/quinni-error.png", "quinni/quinni-empty.png", "quinni/quinni-chibi.png"):
         assets["static/" + name] = ROOT / "app/static" / name
     # 웹은 언어를 바꿀 때 메모리의 레벨·즐겨찾기도 보존하도록 새로고침 없이 다시 그린다.
     script = (ROOT / "app/static/settings.js").read_text(encoding="utf-8")
-    script = script[:script.index("\n{\n  const reopen = sessionStorage.getItem(REOPEN_KEY);")]
-    start = script.index('        sessionStorage.setItem(REOPEN_KEY, "general");')
-    script = script[:start] + script[script.index("      } catch", start):]
-    script = re.sub(r"^const REOPEN_KEY = .*\n", "", script, flags=re.M)
+    reopen = """
+{
+  const reopen = sessionStorage.getItem(REOPEN_KEY);
+  if (reopen) {
+    sessionStorage.removeItem(REOPEN_KEY);
+    openSettings(reopen);
+  }
+}"""
+    if not script.rstrip().endswith(reopen):
+        raise ValueError("settings.js")
+    script = script.rstrip().removesuffix(reopen)
+    script, removed = re.subn(
+        r'^        sessionStorage\.setItem\(REOPEN_KEY, "general"\);\n(?:        //.*\n)*'
+        r'        if \(location\.search\) location\.replace\(location\.pathname \+ location\.hash\);\n'
+        r'        else location\.reload\(\);\n(?=      } catch)', "", script, flags=re.M)
+    if removed != 1:
+        raise ValueError("settings.js")
+    script, removed = re.subn(r"^const REOPEN_KEY = .*\n", "", script, flags=re.M)
+    if removed != 1 or "REOPEN_KEY" in script or 'await api("/api/settings", { lang: code });' not in script:
+        raise ValueError("settings.js")
     return page, assets, {"static/settings.js": script + "\n"}
 
 
@@ -144,7 +180,7 @@ def main():
         assets = {asset.name: asset for asset in assets}
         generated = {}
         if args.app:
-            page, assets, generated = make_app(site, base, dictionaries)
+            page, assets, generated = make_app(base)
         for asset in assets.values():
             if not asset.is_file():
                 raise ValueError(f"필요한 파일 없음: {asset.name}")

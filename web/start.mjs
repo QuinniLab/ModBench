@@ -1,7 +1,7 @@
 // 윈도 화면 스크립트가 등록한 시작 처리보다 먼저 서버 호출과 웹에서 빠지는 기능을 연결한다.
 import {dataCache} from "./cache.mjs";
-import {guns, maxLevel, userLevels} from "./catalog.mjs";
-import {preferences, language} from "./settings.mjs";
+import {guns, gunDetails, maxLevel, userLevels} from "./catalog.mjs";
+import {preferences, language, validId, changeBuild, BUILDS_MAX} from "./settings.mjs";
 
 const page = JSON.parse($("page-data").textContent);
 const prefs = preferences();
@@ -44,16 +44,22 @@ function applyLanguage() {
   document.querySelector(".databar .notice").replaceChildren(t("footer.notice"), " · ",
     link("web.data", "https://tarkov.dev/"), " · ", link("web.wiki", "https://escapefromtarkov.fandom.com/"), " ",
     link("web.license", "https://creativecommons.org/licenses/by-nc-sa/3.0/"));
-  $("miniBody").replaceChildren(el("p", "", t("web.soon")), link("web.download", page.download, "btn primary"));
 }
 applyLanguage();
-$("miniClose").onclick = () => $("miniDialog").close();
+window.renderModeSwitch = window.toggleAlerts = window.pollAlerts = () => {};
 
-// 조립 주소로 들어와도 홈을 유지한다. 아직 쓰지 않는 화면의 호출만 비운다.
-window.removeEventListener("hashchange", window.route);
-window.route = hideRoutePop;
-window.addEventListener("hashchange", hideRoutePop);
-window.renderModeSwitch = window.renderBuilds = window.toggleAlerts = window.pollAlerts = () => {};
+// 목록을 그렸을 때와 조립을 열었을 때의 원본은 따로 기억한다.
+// 최근 본 총이나 레벨을 저장하면서 다른 탭의 새 값이 들어올 수 있다.
+let displayed = [], editing;
+const drawBuilds = window.renderBuilds, openShared = window.openSharedBuild;
+window.renderBuilds = () => {
+  displayed = state.data?.settings.builds || [];
+  drawBuilds();
+};
+window.openSharedBuild = (read, saved) => {
+  editing = saved && displayed.find(b => b.id === saved.id);
+  openShared(read, saved);
+};
 
 const cache = dataCache();
 const restored = cache.restore();
@@ -77,7 +83,7 @@ function status() {
 
 // 타이머와 수동 새로고침이 겹쳐도 한 번만 받는다. 저장본이 있으면 기다리지 않는다.
 async function startData() {
-  await restored;
+  await Promise.all([restored, prefs.ready]);
   if (cache.status.ready) {
     // 저장본을 그린 뒤에만 갱신한다. 갱신 중인 상태로 버튼이 남지 않게 완료 처리도 같이 한다.
     setTimeout(pollData, 0);
@@ -99,22 +105,46 @@ window.pollData = async () => {
   if (cache.status.ready && cache.status.revision !== state.revision) await loadHome();
 };
 
-function save(change) {
-  const user = prefs.update(change);
-  showData(status());
-  if (prefs.problem) showSettingsError(t("web." + prefs.problem));
-  return state.data ? userLevels(user, state.data.traders, state.data.maxPlayerLevel) : user;
+// 자동·수동 갱신 모두 조립을 유지한다. 첫 다운로드가 실패한 주소는 자료가 생기면 다시 연다.
+const loadList = window.loadHome;
+window.loadHome = async () => {
+  const previous = state.revision;
+  await loadList();
+  if (!state.data || $("build").hidden) return;
+  if (!builder.data) route();
+  else if (previous !== state.revision) await builderRefresh();
+};
+
+// 갱신으로 낀 부품이나 그 자리가 사라진 경우, 이전 조립을 비우거나 새 자료와 섞지 않는다.
+function fitsCurrentBuild(detail) {
+  for (const [path, part] of Object.entries(builder.build)) {
+    const slash = path.lastIndexOf("/");
+    const parent = path.slice(0, slash);
+    const holder = parent === detail.gun.id ? detail.gun : detail.parts[builder.build[parent]];
+    const slot = holder?.slots.find(s => s.id === path.slice(slash + 1));
+    if (!slot?.allowed.includes(part) || !detail.parts[part]) return false;
+  }
+  return true;
 }
 
-window.openGun = id => {
-  hideRoutePop();
-  const gun = state.data?.guns.find(g => g.id === id);
-  if (!gun) return;
-  state.data.settings = save(s => ({recent: [id, ...s.recent]}));
-  renderRecent();
-  $("miniTitle").textContent = gun.name;
-  $("miniDialog").showModal();
-};
+function failure(message = t("common.unknownError"), status = 400) {
+  return Object.assign(new Error(message), {status, json: {error: message}, fromServer: true});
+}
+
+async function save(change, build = false) {
+  try {
+    const user = await prefs.update(change, build);
+    return state.data ? userLevels(user, state.data.traders, state.data.maxPlayerLevel) : user;
+  } catch (error) {
+    if (error.message === "full") throw failure(t("builds.full", {n: BUILDS_MAX}), 409);
+    if (error.message === "conflict") throw failure(t("web.conflict"), 409);
+    if (error.message === "unsaved") throw failure(t("web.saveFailed"), 503);
+    throw failure();
+  } finally {
+    showData(status());
+    if (prefs.problem) showSettingsError(t("web." + prefs.problem));
+  }
+}
 
 window.renderProgressTab = () => {
   const target = $("setProgress");
@@ -129,6 +159,17 @@ window.renderProgressTab = () => {
 };
 
 window.api = async (path, body) => {
+  if (path.startsWith("/api/gun/")) {
+    const id = path.slice("/api/gun/".length);
+    if (!builder.data) $("bSavedName").hidden = true;
+    if (!/^[\p{L}\p{N}]{1,64}$/u.test(id)) throw failure(undefined, 404);
+    await (initial ??= startData());
+    if (!cache.status.ready) throw failure(status().message, 503);
+    const detail = gunDetails(cache.files, page.corrections, prefs.value, window.LANG)(id);
+    if (!detail) throw failure(t("build.notFound"), 404);
+    if (builder.data?.gun.id === id && !fitsCurrentBuild(detail)) throw failure(t("web.changedParts"), 409);
+    return {...detail, maxPlayerLevel: maxLevel(cache.files), data: status()};
+  }
   switch (path) {
     case "/api/home": {
       await (initial ??= startData());
@@ -144,15 +185,30 @@ window.api = async (path, body) => {
       await restored;
       await cache.refresh(true);
       return status();
+    case "/api/recent":
+      if (!validId(body?.id)) throw failure();
+      return save(s => ({recent: [body.id, ...s.recent]}));
     case "/api/favorite":
+    case "/api/part-favorite": {
+      if (!validId(body?.id) || typeof body.on !== "boolean") throw failure();
+      const key = path === "/api/favorite" ? "favorites" : "partFavorites";
       return save(s => {
-        const favorites = s.favorites.filter(id => id !== body.id);
+        const favorites = s[key].filter(id => id !== body.id);
         if (body.on) favorites.push(body.id);
-        return {favorites};
+        return {[key]: favorites};
       });
+    }
+    case "/api/builds":
+    case "/api/builds/delete": {
+      const remove = path.endsWith("/delete");
+      const original = remove ? displayed.find(b => b.id === body?.id) : body?.id ? editing : undefined;
+      const user = await save(s => changeBuild(s, body, remove, original), true);
+      if (!remove) editing = user.builds[0];
+      return user;
+    }
     case "/api/settings":
       if ("lang" in body) {
-        save(() => ({lang: body.lang}));
+        await save(() => ({lang: body.lang}));
         if (query !== null) {
           const url = new URL(location.href);
           url.searchParams.delete("lang");
@@ -164,6 +220,7 @@ window.api = async (path, body) => {
         renderSettings();
         if (prefs.problem) showSettingsError(t("web." + prefs.problem));
         await loadHome();
+        if (builder.data) await builderRefresh();
         return {ok: true};
       }
       if (body.setupDone) return save(s => ({setupModes: [...s.setupModes, "pve"]}));

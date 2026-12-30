@@ -1,12 +1,13 @@
-/* 웹 홈은 최근 본 총만 한 줄로 쓰고 출처를 좁은 창에서도 모두 보이게 한다. */
-.home-top { grid-template-columns: minmax(0, 1fr); }
+/* 추천에서만 쓰는 자물쇠는 추천 기능과 함께 숨긴다. */
+.b-row .lock-btn { display: none; }
+.build-chip .build-open, .build-chip .build-gun { min-width: 0; overflow-wrap: anywhere; }
+.build-chip .build-del { flex-shrink: 0; align-self: stretch; height: auto; }
 .topbar .search { margin-right: auto; }
 .recent .chip, .types .chip { max-width: 100%; white-space: normal; overflow-wrap: anywhere; height: auto; min-height: 30px; }
 .databar { flex-wrap: wrap; row-gap: 4px; }
 .databar #dataMsg { white-space: normal; overflow-wrap: anywhere; }
 .databar .notice { max-width: 100%; text-align: right; }
 .databar a { color: var(--mint); text-underline-offset: 2px; }
-#miniBody p { margin: 0 0 14px; }
 #miniTitle { overflow-wrap: anywhere; }
 @media (max-width: 1280px) {
   .databar .notice { order: 1; flex-basis: 100%; text-align: center; }
