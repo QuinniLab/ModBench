@@ -159,8 +159,9 @@ input.bar-ctl { display: block; flex: 1; text-align: left; }
 .rec-slider-head b { color: var(--mint); font-size: 15px; }
 .rec-range { float: right; color: var(--muted); font-size: 12px; }
 .rec-slider input[type=range] { width: 100%; margin: 0; accent-color: var(--mint); }
-.rec-possible { margin: 0; font-weight: 700; }
-.rec-possible.ok { color: #a3f2bf; } .rec-possible.bad { color: #ffb4b4; }
+.rec-limit, .rec-help { color: var(--muted); font-size: 13px; }
+.rec-help { margin: 0; }
+.rec-moved { margin: 0; color: var(--mint); font-weight: 700; line-height: 1.5; min-height: 1.5em; }
 .rec-opts { display: flex; gap: 18px; flex-wrap: wrap; align-items: center; color: var(--muted); }
 .rec-opts .check { display: inline-flex; gap: 4px; align-items: center; }
 .rec-budget { display: inline-flex; gap: 6px; align-items: center; }
