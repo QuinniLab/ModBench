@@ -4,7 +4,7 @@ const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 
 // 본문과 확인 시각을 한 번에 저장한다. 브라우저가 저장소 열기조차 허용하지 않을 수 있다.
-function access(value) {
+export function browserRecord(key, value) {
   return new Promise((resolve, reject) => {
     const open = indexedDB.open("modbench:pve", 1);
     let db, tx, finished = false;
@@ -26,15 +26,17 @@ function access(value) {
       db = open.result;
       if (finished) { db.close(); return; }
       try {
-        tx = db.transaction("cache", value ? "readwrite" : "readonly");
+        tx = db.transaction("cache", value === undefined ? "readonly" : "readwrite");
         const store = tx.objectStore("cache");
-        const request = value ? store.put(value, "snapshot") : store.get("snapshot");
+        const request = value === undefined ? store.get(key) : value === null ? store.delete(key) : store.put(value, key);
         tx.oncomplete = () => finish(false, request.result);
         tx.onabort = () => finish(true);
       } catch { finish(true); }
     };
   });
 }
+
+const access = value => browserRecord("snapshot", value);
 
 export function dataCache(storage = access, fetchFiles = download, now = Date.now) {
   let files = {}, checked = 0, revision = 0, wait = 0, next = 0;
