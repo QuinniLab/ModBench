@@ -2,6 +2,7 @@
 import {dataCache} from "./cache.mjs";
 import {guns, gunDetails, maxLevel, userLevels} from "./catalog.mjs";
 import {preferences, language, validId, changeBuild, BUILDS_MAX} from "./settings.mjs";
+import {calculate, stopCalculation, validate} from "./recommend-request.mjs";
 
 const page = JSON.parse($("page-data").textContent);
 const prefs = preferences();
@@ -131,6 +132,38 @@ function failure(message = t("common.unknownError"), status = 400) {
   return Object.assign(new Error(message), {status, json: {error: message}, fromServer: true});
 }
 
+const dialog = $("recDialog");
+dialog.addEventListener("close", () => {
+  if (dialog.open) return; // 닫기 이벤트보다 먼저 다시 연 경우
+  rec.ticket++;
+  stopCalculation();
+});
+
+// close 이벤트는 한 박자 늦게 온다. 그 사이에 옛 계산이 끝나도 반영되지 않게 먼저 끊는다.
+function closeRecommendation() {
+  if (!dialog.open) return;
+  rec.ticket++;
+  stopCalculation();
+  dialog.close();
+}
+window.addEventListener("hashchange", closeRecommendation);
+
+async function requestRecommendation(body, range) {
+  stopCalculation();
+  const detail = validate(body, range, id => builder.data?.gun.id === id ? builder.data :
+    cache.status.ready && gunDetails(cache.files, page.corrections, prefs.value, window.LANG)(id), failure);
+  if (range && dialog.open) {
+    // 구매 조건을 바꾼 뒤 이전 결과를 적용하거나 옛 막대로 다시 요청하지 못하게 한다.
+    rec.results = null;
+    $("recBody").replaceChildren(el("p", "note", t("rec.loadingRange")));
+  }
+  try {
+    return await calculate(detail, body, range);
+  } catch {
+    throw failure(t("web.recommendFailed"), 503);
+  }
+}
+
 async function save(change, build = false) {
   try {
     const user = await prefs.update(change, build);
@@ -168,9 +201,14 @@ window.api = async (path, body) => {
     const detail = gunDetails(cache.files, page.corrections, prefs.value, window.LANG)(id);
     if (!detail) throw failure(t("build.notFound"), 404);
     if (builder.data?.gun.id === id && !fitsCurrentBuild(detail)) throw failure(t("web.changedParts"), 409);
+    // 자료가 교체되면 이전 부품 목록으로 계산한 후보를 적용할 수 없게 한다.
+    closeRecommendation();
     return {...detail, maxPlayerLevel: maxLevel(cache.files), data: status()};
   }
   switch (path) {
+    case "/api/recommend":
+    case "/api/recommend/range":
+      return requestRecommendation(body, path.endsWith("/range"));
     case "/api/home": {
       await (initial ??= startData());
       const data = status();

@@ -9,6 +9,8 @@ import {FILES, OPTIONAL, VERSION, prepare, download} from "../web/data.mjs";
 import {dataCache} from "../web/cache.mjs";
 import {guns, gunDetails, bestPrice} from "../web/catalog.mjs";
 import {clean, language, preferences, changeBuild, validBuild, BUILDS_MAX} from "../web/settings.mjs";
+import {recommend, front_2d} from "../web/recommend.mjs";
+import {validate, calculate, stopCalculation} from "../web/recommend-request.mjs";
 
 const read = path => JSON.parse(readFileSync(path, "utf8").replace(/^\uFEFF/, ""));
 const corrections = read(new URL("../data/corrections.json", import.meta.url));
@@ -169,7 +171,73 @@ async function offline() {
   assert.equal(blocked.value.playerLevel, 4);
   assert.equal(blocked.problem, "unsaved");
   await storageChecks();
+  await recommendationChecks();
   console.log("OK: offline");
+}
+
+async function recommendationChecks() {
+  // 동점이면 먼저 본 부품, 같은 점수의 현재 조립이 있으면 현재 조립이 먼저다.
+  const part = {ergo: 0.125, recoil: -0.125, price: {price: 10}, buy: "trader",
+    categories: [], conflicts: {items: [], categories: [], slots: []}, slots: []};
+  const detail = {
+    gun: {id: "g", ergo: 30, recoilV: 500, recoilH: 800, slots: [
+      {id: "s", required: true, allowed: ["z", "a"]}, {id: "mag", allowed: ["m"]},
+    ]},
+    parts: {a: part, z: part, m: {...part, capacity: 1, buy: "locked", price: null}},
+  };
+  const current = {"g/s": "a", "g/mag": "m"};
+  assert.deepEqual(front_2d(detail), [[30.1, 500]]);
+  assert.equal(recommend(detail).candidates[0].build["g/s"], "z");
+  const answer = recommend(detail, {current});
+  assert.deepEqual(answer.candidates.map(c => c.goal), ["cheap", "recoil", "ergo"]);
+  for (const c of answer.candidates) {
+    assert.deepEqual(c.build, current);
+    assert.equal(c.unknownPrices, 2);
+    assert.equal(c.price, 10);
+  }
+  assert.equal(recommend(detail, {budget: 9}).candidates[0].goal, "closest");
+  assert.equal(recommend(detail, {current}, -1).exact, false);
+  assert.deepEqual(front_2d(detail, {}, -1), []);
+
+  const check = (body, range = false) => validate(body, range, id => id === "g" && detail,
+    (_, status = 400) => new Error(String(status)));
+  const many = Object.fromEntries(Array.from({length: 301}, (_, i) => [i, "a"]));
+  for (const data of [{gun: ""}, {gun: "x".repeat(65)}, {onlyBuyable: 0}, {locks: null}, {locks: []},
+    {locks: many}, {current: many}, {current: {x: null}}, {locks: {x: "a".repeat(65)}},
+    {current: {["x".repeat(2001)]: "a"}}, {budget: true}, {budget: 1e10 + 1}, {recoilMax: -1},
+    {recoilMax: Infinity}, {ergoMin: NaN}, {ergoMin: -1001}, {ergoMin: "0"}]) {
+    assert.throws(() => check({gun: "g", ...data}), /400/);
+  }
+  assert.throws(() => check({gun: "missing"}), /404/);
+  assert.equal(check({gun: "g", locks: {x: null}, current, ergoMin: -1000, recoilMax: 100000, budget: 1e10}), detail);
+  assert.equal(check({gun: "g", budget: false}, true), detail);
+
+  // 작업 교체·닫기·뒤늦은 응답·시작 실패가 다음 계산을 방해하지 않는지 확인한다.
+  const workers = [], original = globalThis.Worker;
+  try {
+    globalThis.Worker = class {
+      constructor() { workers.push(this); }
+      postMessage() {}
+      terminate() { this.closed = true; }
+    };
+    const first = calculate(detail, {}, false), second = calculate(detail, {}, true);
+    await assert.rejects(first);
+    assert.ok(workers[0].closed);
+    workers[0].onmessage({data: {result: answer}});
+    workers[1].onmessage({data: {result: {front: []}}});
+    assert.deepEqual(await second, {front: []});
+    const closed = calculate(detail, {}, true);
+    stopCalculation();
+    await assert.rejects(closed);
+    const failed = calculate(detail, {}, true);
+    workers.at(-1).onmessage({data: {failed: true}});
+    await assert.rejects(failed);
+    assert.ok(workers.every(w => w.closed));
+    globalThis.Worker = undefined;
+    await assert.rejects(calculate(detail, {}, false));
+  } finally {
+    globalThis.Worker = original;
+  }
 }
 
 async function storageChecks() {

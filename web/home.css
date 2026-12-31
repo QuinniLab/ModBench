@@ -1,5 +1,3 @@
-/* 추천에서만 쓰는 자물쇠는 추천 기능과 함께 숨긴다. */
-.b-row .lock-btn { display: none; }
 .build-chip .build-open, .build-chip .build-gun { min-width: 0; overflow-wrap: anywhere; }
 .build-chip .build-del { flex-shrink: 0; align-self: stretch; height: auto; }
 .topbar .search { margin-right: auto; }

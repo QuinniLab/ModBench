@@ -76,7 +76,7 @@ def home_markup(base):
     recommend = section('<button type="button" class="btn bar-ctl primary" id="bRecommend">', "</button>")
     if recommend not in build:
         raise ValueError("bRecommend")
-    build = build.replace(recommend, "")
+    rec_dialog = section('<dialog class="settings rec" id="recDialog"', "</dialog>")
     settings = section('<dialog class="settings" id="settings"', "</dialog>")
     settings, removed = re.subn(r'^\s*<(button|div) [^>]*data-tab="about"[^>]*>[^<]*</\1>$', "", settings, flags=re.M)
     if removed != 2:
@@ -84,11 +84,12 @@ def home_markup(base):
     setup = section('<dialog class="settings setup" id="setupDialog"', "</dialog>")
     mini = section('<dialog class="settings mini"', "</dialog>")
     footer = section("<footer", "</footer>")
-    markup = "\n".join([header, home, build, settings, setup, mini, footer])
+    markup = "\n".join([header, home, build, settings, setup, rec_dialog, mini, footer])
     for element in ("brand", "search", "progressChip", "settingsBtn", "recent", "types", "sort", "onlyBuyable",
                     "count", "grid", "setClose", "setGeneral", "setProgress", "setupStart", "setupBody",
                     "dataMsg", "refreshBtn", "builds", "bBack", "bSave", "bShare", "bReset", "bClear", "bBody", "bTree", "bPick",
                     "bTitle", "bSavedName", "bMsg", "bImg", "bStats", "bInfo", "bSum",
+                    "bRecommend", "recDialog", "recTitle", "recClose", "recBody",
                     "miniDialog", "miniClose", "miniTitle", "miniBody"):
         if markup.count(f'id="{element}"') != 1:
             raise ValueError(element)
@@ -124,8 +125,9 @@ def make_app(base):
     if "{{" in page.replace("{{PAGE_DATA}}", ""):
         raise ValueError("웹 홈에 채우지 않은 부분이 있음")
     page = page.replace("{{PAGE_DATA}}", json.dumps(payload, ensure_ascii=False).replace("<", "\\u003c"))
-    assets = {name: WEB / name for name in ("home.css", "start.mjs", "data.mjs", "cache.mjs", "catalog.mjs", "settings.mjs")}
-    for name in ("i18n.js", "home.js", "builder.js", "builds.js", "style.css", "icons/ModBench.svg", "icons/favicon.svg",
+    assets = {name: WEB / name for name in ("home.css", "start.mjs", "data.mjs", "cache.mjs", "catalog.mjs", "settings.mjs",
+                                           "recommend.mjs", "recommend-worker.mjs", "recommend-request.mjs")}
+    for name in ("i18n.js", "home.js", "builder.js", "builds.js", "recommend.js", "style.css", "icons/ModBench.svg", "icons/favicon.svg",
                  "quinni/quinni-hello.png", "quinni/quinni-error.png", "quinni/quinni-empty.png", "quinni/quinni-chibi.png"):
         assets["static/" + name] = ROOT / "app/static" / name
     # 웹은 언어를 바꿀 때 메모리의 레벨·즐겨찾기도 보존하도록 새로고침 없이 다시 그린다.
