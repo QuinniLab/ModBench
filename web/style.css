@@ -26,6 +26,7 @@ body {
 }
 
 .page { width: 100%; max-width: 560px; min-width: 0; text-align: center; }
+.site-link { display: block; width: fit-content; margin-bottom: 12px; color: var(--mint); text-underline-offset: 3px; }
 .brand { display: flex; justify-content: center; align-items: center; gap: 8px; color: var(--mint); font-size: 24px; font-weight: 700; }
 .quinni { display: block; height: 140px; max-width: 100%; object-fit: contain; margin: 28px auto 16px; }
 h1 { margin: 0 0 8px; font-size: clamp(24px, 4vw, 32px); line-height: 1.3; }

@@ -1,5 +1,5 @@
 {
-  "base": "/tarkov/modbench/app/",
+  "base": "./",
   "download": "https://github.com/QuinniLab/ModBench/releases/latest",
   "repo": "https://github.com/QuinniLab/ModBench",
   "webReady": false,

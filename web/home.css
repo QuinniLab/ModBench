@@ -1,6 +1,13 @@
 .build-chip .build-open, .build-chip .build-gun { min-width: 0; overflow-wrap: anywhere; }
 .build-chip .build-del { flex-shrink: 0; align-self: stretch; height: auto; }
-.topbar .search { margin-right: auto; }
+.topbar { flex-wrap: wrap; }
+.topbar .search { margin-right: auto; min-width: 120px; }
+.topbar .site-link { flex: none; color: var(--mint); text-underline-offset: 3px; }
+.quest-permission { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 12px;
+  padding: 10px 12px; background: var(--card); border: 2px solid #c25555; border-radius: 8px; }
+.quest-permission .permission-text { flex: 1; min-width: 0; }
+.quest-permission p { margin: 0; overflow-wrap: anywhere; }
+.quest-permission .btn { flex: none; }
 .home-top .recent:empty { display: none; }
 .folder-box { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; }
 .folder-box h3, .folder-box p { margin: 0; }

@@ -1,6 +1,8 @@
 {
   "connected": "✓ Connected · {n} quests completed",
   "folderTitle": "Game install folder",
+  "homeLink": "← QuinniLab",
+  "visitPermission": "In Chrome, if the permission prompt offers “Allow on every visit”, choose it to avoid being asked again on your next visit.",
   "historyHelp": "What changed in the web version.",
   "questHint": "Counts quests completed in {mode} since the last reset toward purchase requirements. Read only: no files leave this PC. You can skip this.",
   "incompatible": "This build has a part or slot that is unavailable in this mode.",

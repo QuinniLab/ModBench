@@ -1,8 +1,10 @@
 """웹 준비 중 페이지(기본) 또는 웹 앱(--app)과 홈페이지용 소식 파일을 만든다."""
 
 import argparse
+import hashlib
 import html
 import json
+import posixpath
 import re
 import shutil
 from pathlib import Path
@@ -11,6 +13,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "web"
 OUTPUT = ROOT / "build" / "web"
+DESTINATION = OUTPUT / "ModBench"
+# 게임 사진은 데이터의 iconLink·gridImageLink·image512pxLink 주소를 사용한다.
+CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; worker-src 'self'; "
+       "connect-src 'self' https://json.tarkov.dev; img-src 'self' https://assets.tarkov.dev; "
+       "object-src 'none'; base-uri 'none'; form-action 'none'")
 
 
 def read_json(path):
@@ -96,7 +103,17 @@ def home_markup(base):
 
     header = section("<header", "</header>")
     header = header.replace(section('<button type="button" class="btn" id="alertsFile"', "</button>"), "")
+    header = header.replace('<header class="topbar">', '''<header class="topbar">
+    <a class="site-link" id="siteLink" href="https://quinnilab.dev/tarkov/modbench">[[web.homeLink]]</a>''', 1)
     home = section('<main id="home"', "</main>")
+    home = home.replace('<main id="home">', '''<main id="home">
+    <section id="questPermission" class="quest-permission" hidden>
+      <div class="permission-text" role="status">
+        <p class="q-state warn">[[web.permission]]</p>
+        <p class="set-help">[[web.visitPermission]]</p>
+      </div>
+      <button type="button" class="btn bar-ctl" id="questAllow">[[web.allow]]</button>
+    </section>''', 1)
     build = section('<main id="build" hidden>', "</main>")
     recommend = section('<button type="button" class="btn bar-ctl primary" id="bRecommend">', "</button>")
     if recommend not in build:
@@ -115,7 +132,7 @@ def home_markup(base):
                     "bRecommend", "recDialog", "recTitle", "recClose", "recBody",
                     "modeSwitch", "alertsBtn", "alertsPop", "alertsActions", "alertsCopy", "alertsAck",
                     "setAbout", "whatsNew", "whatsNewBody", "whatsNewTitle", "whatsNewOk",
-                    "miniDialog", "miniClose", "miniTitle", "miniBody"):
+                    "miniDialog", "miniClose", "miniTitle", "miniBody", "siteLink", "questPermission", "questAllow"):
         if markup.count(f'id="{element}"') != 1:
             raise ValueError(element)
     markup = re.sub(r"<!--.*?-->", "", markup, flags=re.S)
@@ -194,7 +211,7 @@ def make_app(base):
     payload = {"dictionaries": bundles, "base": base, **release_info(),
                "corrections": read_json(ROOT / "data/corrections.json")}
     page = (WEB / "home.html").read_text(encoding="utf-8")
-    page = page.replace("{{HOME}}", markup).replace("{{BASE}}", base)
+    page = page.replace("{{HOME}}", markup).replace("{{BASE}}", base).replace("{{CSP}}", CSP)
     assets = {name: WEB / name for name in ("home.css", "report.js", "start.mjs", "data.mjs", "cache.mjs", "catalog.mjs", "settings.mjs",
                                            "recommend.mjs", "recommend-worker.mjs", "recommend-request.mjs",
                                            "quest-log.mjs", "quest-worker.mjs", "quest-source.mjs")}
@@ -204,8 +221,7 @@ def make_app(base):
         assets["static/" + name] = ROOT / "app/static" / name
     # 웹은 언어를 바꿀 때 메모리의 레벨·즐겨찾기도 보존하도록 새로고침 없이 다시 그린다.
     generated = web_scripts()
-    page = page.replace("{{SCRIPTS}}", " ".join(k for k in [*assets, *generated] if k.endswith((".js", ".mjs"))))
-    if "{{" in page.replace("{{PAGE_DATA}}", ""):
+    if page.count("{{SCRIPTS}}") != 1 or "{{" in page.replace("{{PAGE_DATA}}", "").replace("{{SCRIPTS}}", ""):
         raise ValueError("웹 홈에 채우지 않은 부분이 있음")
     page = page.replace("{{PAGE_DATA}}", json.dumps(payload, ensure_ascii=False).replace("<", "\\u003c"))
     script = generated["static/settings.js"]
@@ -233,6 +249,76 @@ def make_app(base):
     return page, assets, generated
 
 
+# JS import·worker URL, CSS url, HTML src/href의 고정 파일 주소를 같은 방식으로 찾는다.
+# 쿼리·조각이 붙은 주소도 파일 자체의 경로와 나누어 처리한다.
+REFERENCE = re.compile(r"""(?P<quote>["'`])(?P<path>[^\s"'`<>]+\.(?:m?js|css)(?:[?#][^\s"'`<>]*)?)(?P=quote)""")
+CSS_URL = re.compile(r"""url\(\s*(?P<path>[^\s"'`()]+\.(?:m?js|css)(?:[?#][^\s"'`()]+)?)\s*\)""")
+HTML_REFERENCE = re.compile(r"""\b(?:src|href)\s*=\s*(?P<quote>["']?)(?P<path>[^\s"'`<>]+\.(?:m?js|css)(?:[?#][^\s"'`<>]*)?)(?P=quote)(?=[\s>])""")
+
+
+def hash_assets(page, assets, generated):
+    # 텍스트는 LF로 읽고 실제 내보낼 UTF-8 바이트를 해시한다. 그림은 원본 그대로 복사한다.
+    scripts = {name: asset.read_text(encoding="utf-8") for name, asset in assets.items()
+               if name.endswith((".js", ".mjs", ".css"))}
+    scripts.update(generated)
+    names, contents, visiting = {}, {}, set()
+
+    def reference(source, address, resolve):
+        parts = re.split(r"(?=[?#])", address, maxsplit=1)
+        relative = parts[0]
+        suffix = parts[1] if len(parts) > 1 else ""
+        folder = posixpath.dirname(source) or "."
+        target = posixpath.normpath(posixpath.join(folder, relative))
+        if target not in scripts:
+            raise ValueError(f"{source}: 파일 참조를 찾을 수 없음: {address}")
+        path = posixpath.relpath(resolve(target), folder)
+        return (path if path.startswith("../") else "./" + path) + suffix
+
+    def rewrite(text, source, patterns):
+        def replace(match):
+            address = match["path"]
+            return match.group().replace(address, reference(source, address, hashed), 1)
+
+        for pattern in patterns:
+            text = pattern.sub(replace, text)
+        return text
+
+    def hashed(name):
+        if name in names:
+            return names[name]
+        if name in visiting:
+            raise ValueError(f"순환 파일 참조: {name}")
+        visiting.add(name)
+        data = rewrite(scripts[name], name, (REFERENCE, CSS_URL)).encode("utf-8")
+        stem, suffix = posixpath.splitext(name)
+        output = f"{stem}.{hashlib.sha256(data).hexdigest()[:8]}{suffix}"
+        names[name] = output
+        contents[output] = data
+        visiting.remove(name)
+        return output
+
+    for name in scripts:
+        hashed(name)
+    page = rewrite(page, "index.html", (HTML_REFERENCE,))
+    # 오류 기록은 해시가 붙은 실제 URL을 알아야 한다.
+    page = page.replace("{{SCRIPTS}}", " ".join("./" + names[name] for name in scripts if name.endswith((".js", ".mjs"))))
+
+    # 다시 훑어 모든 코드 파일 참조가 실제 출력 파일을 가리키는지 확인한다.
+    def verify(text, source, patterns):
+        for pattern in patterns:
+            for match in pattern.finditer(text):
+                path = re.split(r"[?#]", match["path"], maxsplit=1)[0]
+                target = posixpath.normpath(posixpath.join(posixpath.dirname(source), path))
+                if target not in contents or not path.startswith(("./", "../")):
+                    raise ValueError(f"{source}: 바뀌지 않은 파일 참조: {match['path']}")
+
+    verify(page, "index.html", (HTML_REFERENCE,))
+    for name, data in contents.items():
+        verify(data.decode("utf-8"), name, (REFERENCE, CSS_URL))
+    images = {name: asset for name, asset in assets.items() if name not in scripts}
+    return page, images, contents
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true")
@@ -245,15 +331,13 @@ def main():
             raise ValueError("ko/en 사전 이름표 다름")
         news = make_news(site, read_json(ROOT / "data" / "release_notes.json"))
         base = site["base"]
-        # 출력 경로가 build/web 밖으로 벗어나지 않도록 제한한다.
-        if not re.fullmatch(r"(?:/[a-zA-Z0-9_-]+)+/?", base):
-            raise ValueError("base는 슬래시로 시작하는 절대 경로여야 함")
-        base = base.removesuffix("/") + "/"
+        if base != "./":
+            raise ValueError("base는 ./ 상대 경로여야 함")
         # JSON 속 HTML 종료 태그와 스크립트 시작 구문을 막는다.
         payload = json.dumps({"site": site, "dictionaries": dictionaries, "news": news}, ensure_ascii=False)
         payload = payload.replace("<", "\\u003c")
         page = (WEB / "index.html").read_text(encoding="utf-8")
-        page = page.replace("{{BASE}}", html.escape(base, quote=True)).replace("{{PAGE_DATA}}", payload)
+        page = page.replace("{{BASE}}", html.escape(base, quote=True)).replace("{{PAGE_DATA}}", payload).replace("{{CSP}}", CSP)
         assets = [WEB / "style.css", WEB / "app.js",
                   ROOT / "app/static/icons/ModBench.svg", ROOT / "app/static/icons/favicon.svg",
                   ROOT / "app/static/quinni/quinni-hello.png"]
@@ -264,16 +348,18 @@ def main():
         for asset in assets.values():
             if not asset.is_file():
                 raise ValueError(f"필요한 파일 없음: {asset.name}")
+        page, assets, contents = hash_assets(page, assets, generated)
         if not args.check:
-            output = OUTPUT / base.strip("/")
+            output = DESTINATION
             output.mkdir(parents=True, exist_ok=True)
             (output / "index.html").write_text(page, encoding="utf-8")
             (output / "news.json").write_text(json.dumps(news, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
             for name, asset in assets.items():
                 (output / name).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(asset, output / name)
-            for name, text in generated.items():
-                (output / name).write_text(text, encoding="utf-8")
+            for name, data in contents.items():
+                (output / name).parent.mkdir(parents=True, exist_ok=True)
+                (output / name).write_bytes(data)
         print(f"OK: 웹 소식 {news['version']}")  # i18n-ok
         return 0
     except (OSError, ValueError, KeyError, TypeError) as exc:

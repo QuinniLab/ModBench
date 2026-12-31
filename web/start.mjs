@@ -10,6 +10,15 @@ const page = JSON.parse($("page-data").textContent);
 const prefs = preferences();
 const browserLang = language(null, null, navigator.language);
 let query = new URLSearchParams(location.search).get("lang");
+// 웹 안의 이동은 현재 기록만 바꾼다. 기존 화면 전환과 추천 닫기 처리에도 알린다.
+window.setRouteHash = hash => {
+  const url = new URL(location.href);
+  url.hash = hash;
+  if (url.hash === location.hash) return;
+  const oldURL = location.href;
+  history.replaceState(history.state, "", url);
+  window.dispatchEvent(new HashChangeEvent("hashchange", {oldURL, newURL: url.href}));
+};
 window.QUINNI = {
   empty: page.base + "static/quinni/quinni-empty.png",
   error: page.base + "static/quinni/quinni-error.png",
@@ -345,6 +354,8 @@ async function save(change, build = false) {
 
 window.renderQuestState = () => {
   const q = quests.status;
+  $("questPermission").hidden = !(quests.picker && q.permission);
+  $("questAllow").onclick = quests.allow;
   const keys = {ok: "web.connected", reading: "quests.reading",
     noFolder: "quests.badFolder", error: q.permission ? "web.permission" : "quests.error"};
   const bad = q.state === "error" || q.state === "noFolder";
@@ -398,6 +409,7 @@ function folderBox() {
     el("p", "set-help", t(quests.picker ? "web.pathSteps" : "web.pathStepsInput")), row,
     el("p", "set-help", t(quests.picker ? "web.pickHint" : "web.inputHint")),
     el("div", "set-actions"), line, warning);
+  if (quests.picker) box.insertBefore(el("p", "set-help", t("web.visitPermission")), box.querySelector(".set-actions"));
   return box;
 }
 

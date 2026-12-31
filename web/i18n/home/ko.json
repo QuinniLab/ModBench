@@ -1,6 +1,8 @@
 {
   "connected": "✓ 연결됐어요 · 퀘스트 {n}개 완료",
   "folderTitle": "게임 설치 폴더",
+  "homeLink": "← QuinniLab",
+  "visitPermission": "Chrome의 허락 창에 ‘방문할 때마다 허용’이 보이면 선택해 주세요. 다음 방문부터 다시 묻지 않아요.",
   "historyHelp": "웹 버전에서 바뀐 점이에요.",
   "questHint": "{mode}에서 마지막 초기화 이후 끝낸 퀘스트를 구매 조건에 반영해요. 읽기만 하고 파일은 이 PC 밖으로 나가지 않아요. 건너뛰어도 돼요.",
   "incompatible": "이 모드에서는 지금 조립에 쓰인 부품이나 자리를 찾을 수 없어요.",
