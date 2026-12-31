@@ -1,4 +1,5 @@
 {
+  "recommendFailed": "Could not calculate recommendations. Close this dialog and try again.",
   "conflict": "Another tab changed or deleted this build. Save it as a new build or refresh and reopen it.",
   "changedParts": "A fitted part or slot changed. The builder is still using the previous data.",
   "saveFailed": "Could not save or delete the build. Check browser storage permissions and available space.",

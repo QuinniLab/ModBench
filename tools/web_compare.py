@@ -1,4 +1,4 @@
-"""같은 PvE 원본으로 홈·조립·공유·설정을 비교한다. --raw 폴더 또는 --fake로 오프라인 시험."""
+"""같은 PvE 원본으로 홈·조립·공유·설정 또는 추천을 비교한다. --raw 폴더 또는 --fake로 오프라인 시험."""
 
 import argparse
 import json
@@ -121,6 +121,9 @@ def compare(tmp, args):
                 (tmp / f"{name}.json").write_bytes(res.content)
     prepare(folder, api)
     tests = list(cases(catalog, api))
+    if args.recommend:
+        from tools.web_recommend import compare_recommendations
+        return compare_recommendations(catalog, settings, tests, args, differences)
     # 한 총씩 양쪽 자료를 대조한다. 같은 결과는 다시 전송하지 않아 큰 부품 목록을 쌓지 않는다.
     count = details = shares = changed = 0
     fixed = {}
@@ -172,7 +175,13 @@ def main():
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--raw", type=Path)
     group.add_argument("--fake", action="store_true")
+    parser.add_argument("--recommend", action="store_true", help="추천·막대 범위 비교와 속도 측정")
+    parser.add_argument("--guns", type=int, help="추천 시험에서 앞 N개 총만 사용")
+    parser.add_argument("--jobs", type=int, default=1, help="추천 시험 병렬 작업 수")
+    parser.add_argument("--scale", type=int, default=10, help="정답 비교 때만 늘리는 시간 배수")
     args = parser.parse_args()
+    if args.jobs < 1 or args.scale < 1 or (args.guns is not None and args.guns < 1):
+        parser.error("--guns, --jobs, --scale must be positive")
     parent = ROOT / ".tmp"
     parent.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="web-compare-", dir=parent) as tmp:

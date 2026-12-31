@@ -14,7 +14,7 @@ const price = value => num(value) > 0 && value < 1e12;
 const get = (obj, key) => Object.hasOwn(obj, key) ? obj[key] : undefined;
 
 // 파이썬 round처럼 정확히 중간이면 짝수 쪽. 2.675 같은 이진 소수는 곱하기 전에 판정한다.
-function rounded(value, digits = 2) {
+export function rounded(value, digits = 2) {
   if (!Number.isFinite(value)) return value ?? null;
   const scale = 10 ** digits;
   const scaled = Math.abs(value) * scale;
