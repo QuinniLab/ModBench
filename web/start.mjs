@@ -277,6 +277,30 @@ window.renderQuestState = () => {
   warning.textContent = q.warning ? t("web." + q.warning) : "";
 };
 
+// 게임의 보통 설치 위치. 폴더 고르기 창의 주소 칸에 붙여 넣게 한다.
+const GAME_PATH = "C:\\Battlestate Games\\Escape from Tarkov";
+
+// 폴더 고르기 창이 없는 브라우저(input 방식)는 고른 폴더를 통째로 훑으므로 Logs 까지 안내한다.
+function folderGuide() {
+  const path = quests.picker ? GAME_PATH : GAME_PATH + "\\Logs";
+  const box = el("div", "path-guide"), row = el("div", "path-row"), msg = el("span", "set-help");
+  const copy = el("button", "btn", t("web.copyPath"));
+  copy.type = "button";
+  msg.setAttribute("role", "status");
+  copy.onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(path);
+      msg.textContent = t("web.pathCopied");
+    } catch {
+      msg.textContent = t("web.pathCopyFailed");
+    }
+  };
+  row.append(el("code", "", path), copy, msg);
+  box.append(el("p", "set-help", t("web.pathLabel")), row,
+    el("p", "set-help", t(quests.picker ? "web.pathSteps" : "web.pathStepsInput")));
+  return box;
+}
+
 window.renderProgressTab = () => {
   const target = $("setProgress");
   // 총 목록을 받지 못한 상태에서도 기억한 폴더를 잊을 수 있다.
@@ -290,7 +314,7 @@ window.renderProgressTab = () => {
   actions.id = "logActions";
   warning.id = "logWarning";
   logs.append(line, el("p", "set-help", t(quests.picker ? "web.pickHint" : "web.inputHint")),
-    el("p", "set-help", t("web.privacy")), actions, warning);
+    el("p", "set-help", t("web.privacy")), folderGuide(), actions, warning);
   target.replaceChildren(levels, logs);
   renderQuestState();
   if (prefs.problem) target.prepend(el("p", "set-result bad set-error", t("web." + prefs.problem)));

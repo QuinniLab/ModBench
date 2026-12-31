@@ -2,6 +2,8 @@
 .build-chip .build-del { flex-shrink: 0; align-self: stretch; height: auto; }
 .topbar .search { margin-right: auto; }
 .home-top .recent:empty { display: none; }
+.path-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.path-row code { user-select: all; overflow-wrap: anywhere; }
 .al-item.err .al-code { max-width: 45%; overflow-wrap: anywhere; }
 .al-text { min-width: 0; overflow-wrap: anywhere; }
 #alertsCopy { grid-column: 1 / -1; }
