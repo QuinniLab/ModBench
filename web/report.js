@@ -2,7 +2,7 @@
 const webReport = (() => {
   const script = document.currentScript;
   const files = new Map(script.dataset.files.split(" ").map(path =>
-    [new URL(path, script.src).href, path.split("/").pop().split(".")[0]]));
+    [new URL(path, script.src).href, path.split("/").pop().replace(/\.[a-f0-9]{8}(?=\.m?js$)/, "").replace(/\.m?js$/, "")]));
   const sources = new Set([...files.values(), "unknown", "browser"]);
   const types = new Set(["Error", "TypeError", "RangeError", "ReferenceError", "SyntaxError", "URIError",
     "EvalError", "AggregateError", "SecurityError", "QuotaExceededError", "NotAllowedError", "DataCloneError"]);

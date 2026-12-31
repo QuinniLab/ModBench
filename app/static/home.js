@@ -434,8 +434,13 @@ function showQuests(q) {
 
 // ---------- 총 열기 (조립 화면: builder.js) ----------
 
+// 윈도 앱은 방문 기록을 이용해 뒤로 가기를 처리한다. 웹은 이 함수만 바꿔 끼운다.
+function setRouteHash(hash) {
+  location.hash = hash;
+}
+
 function openGun(id) {
-  location.hash = "gun/" + id;
+  setRouteHash("gun/" + id);
 }
 
 function route() {
@@ -502,7 +507,7 @@ $("search").oninput = (e) => {
     if (state.data) renderTypes();
   }
   if (state.data) renderGrid();
-  if (!$("build").hidden) location.hash = "";
+  if (!$("build").hidden) setRouteHash("");
 };
 $("sort").onchange = (e) => { state.sort = e.target.value; if (state.data) renderGrid(); };
 $("onlyBuyable").onchange = (e) => { state.onlyBuyable = e.target.checked; if (state.data) renderGrid(); };
@@ -510,7 +515,7 @@ document.addEventListener("click", (e) => {
   if (routePopSticky && !e.target.closest(".route-pop")) hideRoutePop(); // 눌러서 연 팝업은 바깥을 누르면 닫힘
 });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") hideRoutePop(); });
-$("brand").onclick = (e) => { e.preventDefault(); location.hash = ""; };
+$("brand").onclick = (e) => { e.preventDefault(); setRouteHash(""); };
 $("refreshBtn").onclick = refreshData;
 window.addEventListener("hashchange", route);
 // 목록이 움직이면 팝업이 카드에서 떨어지므로 닫음 (팝업 안 스크롤은 제외)

@@ -758,6 +758,6 @@ function choose(path, partId) {
 
 // ---------- 시작 ----------
 
-$("bBack").onclick = () => { location.hash = ""; };
+$("bBack").onclick = () => { setRouteHash(""); };
 $("bReset").onclick = () => { if (builder.data) resetBuild(); };
 $("bClear").onclick = () => { if (builder.data) clearBuild(); };
