@@ -1,4 +1,4 @@
-// tarkov_api.py와 같은 PvE 원본·저장 모양. 남기는 칸을 바꾸면 번호도 올린다.
+// tarkov_api.py와 같은 원본·저장 모양. 남기는 칸을 바꾸면 번호도 올린다.
 export const VERSION = 7;
 export const OPTIONAL = new Set(["barters", "crafts", "tasks", "hideout", "hideout_ko", "hideout_en", "maps_ko", "maps_en"]);
 export const FILES = ["items", "items_ko", "items_en", "traders", "traders_ko", "traders_en", "tasks_ko", "tasks_en", ...OPTIONAL];
@@ -81,14 +81,14 @@ export function prepare(name, data, saved) {
 
 export const usable = files => FILES.every(name => OPTIONAL.has(name) || files[name]);
 
-async function receive(name, request) {
-  const response = await request("https://json.tarkov.dev/pve/" + name, {cache: "no-cache"});
+async function receive(name, request, source) {
+  const response = await request("https://json.tarkov.dev/" + source + "/" + name, {cache: "no-cache"});
   if (!response.ok) throw new Error(name);
   return (await response.json()).data;
 }
 
 // 한 번에 한 묶음만 바꾼다. 선택 파일만 실패하면 그 파일의 지난 값을 쓴다.
-export async function download(saved, request = fetch) {
+export async function download(saved, request = fetch, source = "pve") {
   const results = await Promise.allSettled(FILES.map(async name => {
     // 응답 본문이 멈춰도 윈도 앱과 같이 60초 뒤에는 저장본을 쓸 수 있게 한다.
     let timer;
@@ -96,7 +96,7 @@ export async function download(saved, request = fetch) {
       timer = setTimeout(() => reject(new Error(name)), 60_000);
     });
     try {
-      const data = await Promise.race([receive(name, request), timeout]);
+      const data = await Promise.race([receive(name, request, source), timeout]);
       return prepare(name, data, saved[name]);
     } finally {
       clearTimeout(timer);

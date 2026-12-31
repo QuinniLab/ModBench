@@ -1,4 +1,4 @@
-"""웹 준비 중 페이지(기본) 또는 PvE 웹 앱(--app)과 홈페이지용 소식 파일을 만든다."""
+"""웹 준비 중 페이지(기본) 또는 웹 앱(--app)과 홈페이지용 소식 파일을 만든다."""
 
 import argparse
 import html
@@ -15,6 +15,36 @@ OUTPUT = ROOT / "build" / "web"
 
 def read_json(path):
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def release_info():
+    # 윈도 앱과 같은 버전·정렬·언어 대체 규칙. 미래 버전이나 홈페이지 전용 항목은 넣지 않는다.
+    source = (ROOT / "app/version.py").read_text(encoding="utf-8")
+    version, = re.findall(r'^VERSION = "([^"]+)"$', source, flags=re.M)
+    plain = version.removesuffix("-dev")
+
+    def numbers(text):
+        return tuple(map(int, text.split(".")))
+
+    rows = read_json(WEB / "release_notes.json")  # 웹용 글 (홈페이지 news.json 은 data/ 것)
+    valid = [key for key, row in rows.items() if isinstance(row, dict)
+             and re.fullmatch(r"\d{1,4}(\.\d{1,4}){1,3}", key) and numbers(key) <= numbers(plain)]
+    notes = {"ko": [], "en": []}
+    for key in sorted(valid, key=numbers, reverse=True):
+        row = rows[key]
+        for lang in notes:
+            for fallback in dict.fromkeys((lang, "en", "ko")):
+                lines = row.get(fallback)
+                if not isinstance(lines, list):
+                    continue
+                lines = [line.strip() for line in lines if isinstance(line, str) and line.strip()]
+                if lines:
+                    entry = {"version": key, "lines": lines}
+                    if isinstance(row.get("date"), str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", row["date"]):
+                        entry["date"] = row["date"]
+                    notes[lang].append(entry)
+                    break
+    return {"version": version, "plain": plain, "notes": notes}
 
 
 def make_news(site, releases):
@@ -65,12 +95,7 @@ def home_markup(base):
         return result
 
     header = section("<header", "</header>")
-    if not (header.index('<div class="mode-switch"') < header.index('<button id="progressChip"')
-            < header.index('<button id="settingsBtn"')):
-        raise ValueError("header")
-    header = (header[:header.index('<div class="mode-switch"')]
-              + section('<button id="progressChip"', "</button>")
-              + header[header.index('<button id="settingsBtn"'):])
+    header = header.replace(section('<button type="button" class="btn" id="alertsFile"', "</button>"), "")
     home = section('<main id="home"', "</main>")
     build = section('<main id="build" hidden>', "</main>")
     recommend = section('<button type="button" class="btn bar-ctl primary" id="bRecommend">', "</button>")
@@ -78,24 +103,59 @@ def home_markup(base):
         raise ValueError("bRecommend")
     rec_dialog = section('<dialog class="settings rec" id="recDialog"', "</dialog>")
     settings = section('<dialog class="settings" id="settings"', "</dialog>")
-    settings, removed = re.subn(r'^\s*<(button|div) [^>]*data-tab="about"[^>]*>[^<]*</\1>$', "", settings, flags=re.M)
-    if removed != 2:
-        raise ValueError("settings.about")
+    whats_new = section('<dialog class="settings setup whats-new"', "</dialog>")
     setup = section('<dialog class="settings setup" id="setupDialog"', "</dialog>")
     mini = section('<dialog class="settings mini"', "</dialog>")
     footer = section("<footer", "</footer>")
-    markup = "\n".join([header, home, build, settings, setup, rec_dialog, mini, footer])
+    markup = "\n".join([header, home, build, settings, setup, whats_new, rec_dialog, mini, footer])
     for element in ("brand", "search", "progressChip", "settingsBtn", "recent", "types", "sort", "onlyBuyable",
                     "count", "grid", "setClose", "setGeneral", "setProgress", "setupStart", "setupBody",
                     "dataMsg", "refreshBtn", "builds", "bBack", "bSave", "bShare", "bReset", "bClear", "bBody", "bTree", "bPick",
                     "bTitle", "bSavedName", "bMsg", "bImg", "bStats", "bInfo", "bSum",
                     "bRecommend", "recDialog", "recTitle", "recClose", "recBody",
+                    "modeSwitch", "alertsBtn", "alertsPop", "alertsActions", "alertsCopy", "alertsAck",
+                    "setAbout", "whatsNew", "whatsNewBody", "whatsNewTitle", "whatsNewOk",
                     "miniDialog", "miniClose", "miniTitle", "miniBody"):
         if markup.count(f'id="{element}"') != 1:
             raise ValueError(element)
     markup = re.sub(r"<!--.*?-->", "", markup, flags=re.S)
     markup = re.sub(r"{{ static_url\('([\w./-]+)'\) }}", base + r"static/\1", markup)
     return re.sub(r"{{ t\('([\w.]+)'\) }}", r"[[\1]]", markup)
+
+
+def web_scripts():
+    # 윈도 전용 구간은 빌드 때 뺀다. 기준 줄이 바뀌면 조용히 남겨 두지 않고 빌드를 멈춘다.
+    def replace_between(text, start, end, replacement=""):
+        if text.count(start) != 1:
+            raise ValueError(start)
+        pos = text.index(start)
+        return text[:pos] + replacement + text[text.index(end, pos + len(start)):]
+
+    static = ROOT / "app/static"
+    updates = (static / "update.js").read_text(encoding="utf-8")
+    updates = updates[updates.index("const whatsNew = "):]
+    alerts = (static / "alerts.js").read_text(encoding="utf-8")
+    alerts = replace_between(alerts, "async function openReportFolder", "function linkButton")
+    alerts = replace_between(alerts, '$("alertsFile").onclick', '$("alertsAck").onclick')
+    alerts = replace_between(alerts, "// 신고 내용: 버전", "async function reportText")
+    alerts = alerts.replace('windows: info.windows || "-"', "browser: info.browser")
+    alerts = alerts.replace("  const [info, about] =", "  await pollAlerts();\n  const [info, about] =")
+    # 모듈이 사전과 API를 연결한 뒤에만 버튼을 그린다. 언어 변경 때도 다시 그린다.
+    alerts = replace_between(alerts, "// ---------- 시작 ----------", "  actions.prepend", """
+function renderAlertLinks() {
+  const actions = $("alertsActions");
+  actions.replaceChildren($("alertsCopy"));
+""")
+    alerts = alerts[:alerts.index("\npollAlerts();")]
+    script = (static / "settings.js").read_text(encoding="utf-8")
+    script = replace_between(script, "const REPO_URL =", "const REOPEN_KEY =")
+    script = replace_between(script, '  const file = el("button", "btn", t("alerts.openFile"))', "  const actions")
+    script = script.replace(", copy, file);", ", copy);")
+    script = replace_between(script, "  version.append(line,", "\n", "  version.append(line);")
+    script = replace_between(script, "  drawUpdateSettings();", "\n")
+    if "browser: info.browser" not in alerts or "copy, file" in script or "alertsFile" in alerts:
+        raise ValueError("alerts.js / settings.js")
+    return {"static/alerts.js": alerts, "static/update.js": updates, "static/settings.js": script}
 
 
 def make_app(base):
@@ -107,6 +167,19 @@ def make_app(base):
         bundle["settings"]["langAuto"] = bundle["web"]["auto"]
         bundle["settings"]["chipHint"] = bundle["web"]["chipHint"]
         bundle["setup"]["later"] += " " + bundle["web"]["quests"]
+        web = bundle["web"]
+        bundle["whatsNew"]["historyHelp"] = web["historyHelp"]
+        alerts = bundle["alerts"]
+        alerts.update(noLogFiles=web["noLogFiles"], reportTemplate=web["reportTemplate"])
+        for key in ("openFile", "openFailed"):
+            del alerts[key]
+        del bundle["update"]
+        codes = alerts["codes"]
+        del codes["UPD-01"]
+        codes["DATA-01"]["body"] = web["dataError"]
+        codes["SAVE-01"] = {"title": web["readTitle"], "body": web["readError"]}
+        codes["SAVE-02"] = {"title": web["writeTitle"], "body": web["writeError"]}
+        codes["ERR"]["body"] = web["screenError"]
         for key in re.findall(r"\[\[([\w.]+)\]\]", markup):
             text = bundle
             for part in key.split("."):
@@ -119,21 +192,24 @@ def make_app(base):
 
     if labels("ko") != labels("en"):
         raise ValueError("웹 홈 ko/en 사전 이름표 다름")
-    payload = {"dictionaries": bundles, "base": base,
+    payload = {"dictionaries": bundles, "base": base, **release_info(),
                "corrections": read_json(ROOT / "data/corrections.json")}
     page = (WEB / "home.html").read_text(encoding="utf-8")
     page = page.replace("{{HOME}}", markup).replace("{{BASE}}", base)
-    if "{{" in page.replace("{{PAGE_DATA}}", ""):
-        raise ValueError("웹 홈에 채우지 않은 부분이 있음")
-    page = page.replace("{{PAGE_DATA}}", json.dumps(payload, ensure_ascii=False).replace("<", "\\u003c"))
-    assets = {name: WEB / name for name in ("home.css", "start.mjs", "data.mjs", "cache.mjs", "catalog.mjs", "settings.mjs",
+    assets = {name: WEB / name for name in ("home.css", "report.js", "start.mjs", "data.mjs", "cache.mjs", "catalog.mjs", "settings.mjs",
                                            "recommend.mjs", "recommend-worker.mjs", "recommend-request.mjs",
                                            "quest-log.mjs", "quest-worker.mjs", "quest-source.mjs")}
-    for name in ("i18n.js", "home.js", "builder.js", "builds.js", "recommend.js", "style.css", "icons/ModBench.svg", "icons/favicon.svg",
+    for name in ("i18n.js", "home.js", "builder.js", "mode.js", "builds.js", "recommend.js", "style.css", "icons/ModBench.svg", "icons/favicon.svg",
+                 "quinni/quinni-thumbs.png", "quinni/quinni-avatar.png", "quinni/quinni-wave.png",
                  "quinni/quinni-hello.png", "quinni/quinni-error.png", "quinni/quinni-empty.png", "quinni/quinni-chibi.png"):
         assets["static/" + name] = ROOT / "app/static" / name
     # 웹은 언어를 바꿀 때 메모리의 레벨·즐겨찾기도 보존하도록 새로고침 없이 다시 그린다.
-    script = (ROOT / "app/static/settings.js").read_text(encoding="utf-8")
+    generated = web_scripts()
+    page = page.replace("{{SCRIPTS}}", " ".join(k for k in [*assets, *generated] if k.endswith((".js", ".mjs"))))
+    if "{{" in page.replace("{{PAGE_DATA}}", ""):
+        raise ValueError("웹 홈에 채우지 않은 부분이 있음")
+    page = page.replace("{{PAGE_DATA}}", json.dumps(payload, ensure_ascii=False).replace("<", "\\u003c"))
+    script = generated["static/settings.js"]
     reopen = """
 {
   const reopen = sessionStorage.getItem(REOPEN_KEY);
@@ -154,7 +230,8 @@ def make_app(base):
     script, removed = re.subn(r"^const REOPEN_KEY = .*\n", "", script, flags=re.M)
     if removed != 1 or "REOPEN_KEY" in script or 'await api("/api/settings", { lang: code });' not in script:
         raise ValueError("settings.js")
-    return page, assets, {"static/settings.js": script + "\n"}
+    generated["static/settings.js"] = script + "\n"
+    return page, assets, generated
 
 
 def main():

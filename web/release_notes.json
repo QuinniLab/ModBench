@@ -1,0 +1,21 @@
+{
+  "_about": "웹판의 '새로 바뀐 점'·업데이트 기록에 보이는 글. 웹에 실제로 있는 것만 적음 (윈도 앱 글은 data/release_notes.json). 버전 번호는 app/version.py 를 따름.",
+  "0.2.0": {
+    "ko": [
+      "총을 고르고 부품 자리마다 부품을 끼워 보면 에르고·반동·무게가 바로 바뀌어요",
+      "부품마다 지금 살 수 있는지(상인 레벨·플리마켓·교환·퀘스트로 풀림)와 가장 싼 값, 조립 합계를 보여 줘요",
+      "조건 맞춤 추천: 에르고 최소·반동 최대를 정하면 싼 조립·반동 낮은 조립·에르고 높은 조립을 찾아 줘요",
+      "조립을 이 브라우저에 저장하고, 공유 코드로 윈도 앱과 서로 주고받을 수 있어요",
+      "게임 로그 폴더를 고르면 끝낸 퀘스트를 구매 조건에 반영해요 (로그는 브라우저 안에서만 읽어요)",
+      "PvE·PvP·시즌 모드, 한국어·영어"
+    ],
+    "en": [
+      "Pick a weapon and fit parts slot by slot — ergonomics, recoil and weight change right away",
+      "Every part shows whether you can buy it now (trader level, Flea Market, barter, quest unlock), its cheapest price and your build's total",
+      "Recommended build: set a minimum ergonomics and maximum recoil, and get the cheapest, lowest-recoil and highest-ergonomics builds",
+      "Save builds in this browser and swap them with the Windows app using a share code",
+      "Choose your game logs folder to count finished quests (logs are read only inside the browser)",
+      "PvE / PvP / Seasonal modes, English and Korean"
+    ]
+  }
+}

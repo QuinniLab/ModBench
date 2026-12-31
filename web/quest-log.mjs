@@ -187,5 +187,9 @@ export async function scanLogs(source, cache, mode) {
     }
     parsed.push(files);
   }
-  return {cache: next, done: doneQuestIds(parsed, mode), folders: folders.length};
+  // 폴더 입력도 다시 고를 필요 없이 모드를 바꿀 수 있게 같은 해석 결과에서 각각 센다.
+  const done = Array.isArray(mode)
+    ? Object.fromEntries(mode.map(m => [m, doneQuestIds(parsed, m)]))
+    : doneQuestIds(parsed, mode);
+  return {cache: next, done, folders: folders.length};
 }

@@ -1,13 +1,15 @@
 import {browserRecord} from "./cache.mjs";
 import {selectedFiles} from "./quest-log.mjs";
+import {MODES} from "./settings.mjs";
 
 const READ = {mode: "read"};
 const MINUTE = 60_000;
 
-export function questSource(changed) {
+export function questSource(changed, mode = "pve") {
   const picker = typeof window.showDirectoryPicker === "function";
   let handle, worker, permission = false, selected = false, busy = false;
   let done = new Set(), rev = 0, state = "unset", folders = 0, warning = "";
+  let byMode = {};
   let generation = 0, nextCheck = 0, timer, saving = Promise.resolve();
 
   // 첫 선택 시각을 기준으로 예약한다. 숨겨 둔 동안 기한이 지났으면 돌아올 때 한 번만 읽는다.
@@ -87,7 +89,8 @@ export function questSource(changed) {
             remember(handle);
           }
         }
-        update("ok", result.done, result.folders);
+        byMode = result.done;
+        update("ok", byMode[mode], result.folders);
       };
       worker.onmessage = event => finish(event.data);
       worker.onerror = worker.onmessageerror = () => {
@@ -96,7 +99,7 @@ export function questSource(changed) {
         worker = null;
         fail("error");
       };
-      worker.postMessage({source, mode: "pve"});
+      worker.postMessage({source, mode: MODES});
     } catch {
       worker?.terminate();
       worker = null;
@@ -173,11 +176,16 @@ export function questSource(changed) {
     worker = handle = null;
     selected = permission = busy = false;
     warning = "";
+    byMode = {};
     update("unset", new Set(), 0);
     if (picker) remember(null);
   }
 
   return {
+    changeMode(next) {
+      mode = next;
+      update(state, byMode[mode] || new Set());
+    },
     get done() { return done; },
     get status() { return {state, done: done.size, folders, rev, permission, warning}; },
     get canForget() { return selected || busy || warning === "forgetFailed"; },

@@ -1,4 +1,4 @@
-"""같은 PvE 원본으로 홈·조립·공유·설정 또는 추천을 비교한다. --raw 폴더 또는 --fake로 오프라인 시험."""
+"""같은 원본으로 홈·조립·공유·설정 또는 추천을 비교한다. --raw 폴더 또는 --fake로 오프라인 시험."""
 
 import argparse
 import json
@@ -20,7 +20,7 @@ def raw_file(folder, name):
     return None
 
 
-def prepare(folder, api):
+def prepare(folder, api, source_name):
     for name in api.DATA_FILES:
         source = raw_file(folder, name)
         if not source:
@@ -32,7 +32,7 @@ def prepare(folder, api):
         api._validate(name, data)
         compact = api._compact(name, data)
         api._validate(name, compact)
-        api._write_json(api._cache_path(name, "pve"), compact)
+        api._write_json(api._cache_path(name, source_name), compact)
 
 
 def cases(catalog, api):
@@ -109,18 +109,23 @@ def compare(tmp, args):
     paths.CACHE_DIR = tmp / "cache"
     paths.USER_DIR = tmp / "user_data"
     from app import catalog, settings, tarkov_api as api
-    api.load = lambda name: api._read_saved(name, "pve")
+    api.load = lambda name: api._read_saved(name, args.source)
     folder = args.raw or tmp
     if args.fake:
         subprocess.run(["node", NODE, "--fixture", tmp], check=True)
     elif not args.raw:
         import requests
         for name in api.DATA_FILES:
-            with requests.get(f"{api.BASE_URL}/pve/{name}", timeout=api.TIMEOUT_SECONDS) as res:
+            with requests.get(f"{api.BASE_URL}/{args.source}/{name}", timeout=api.TIMEOUT_SECONDS) as res:
                 res.raise_for_status()
                 (tmp / f"{name}.json").write_bytes(res.content)
-    prepare(folder, api)
+    prepare(folder, api, args.source)
     tests = list(cases(catalog, api))
+    if args.source == "regular":
+        for test in tests:
+            mode = "pvp" if test["lang"] == "ko" else "season"
+            user = test["settings"]
+            test["settings"] = {**user, "mode": mode, "modeLevels": {mode: user}, "playerLevel": 1, "traders": {}}
     if args.recommend:
         from tools.web_recommend import compare_recommendations
         return compare_recommendations(catalog, settings, tests, args, differences)
@@ -175,6 +180,7 @@ def main():
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--raw", type=Path)
     group.add_argument("--fake", action="store_true")
+    parser.add_argument("--source", choices=("pve", "regular"), default="pve")
     parser.add_argument("--recommend", action="store_true", help="추천·막대 범위 비교와 속도 측정")
     parser.add_argument("--guns", type=int, help="추천 시험에서 앞 N개 총만 사용")
     parser.add_argument("--jobs", type=int, default=1, help="추천 시험 병렬 작업 수")

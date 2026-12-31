@@ -32,8 +32,10 @@ const cases = JSON.parse(readFileSync(0, "utf8"));
 for (const [index, [path, expected]] of cases.entries()) {
   const reads = {count: 0};
   const logs = directory(path, "Logs", reads);
-  let cache = new Map();
+  const all = await scanLogs(logs, new Map(), Object.keys(expected));
+  let cache = all.cache;
   for (const [mode, ids] of Object.entries(expected)) {
+    assert.deepEqual([...all.done[mode]].sort(), ids);
     const result = await scanLogs(logs, cache, mode);
     assert.deepEqual([...result.done].sort(), ids, "case " + index + " / " + mode);
     cache = result.cache;
