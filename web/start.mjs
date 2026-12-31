@@ -3,6 +3,7 @@ import {dataCache} from "./cache.mjs";
 import {guns, gunDetails, maxLevel, userLevels} from "./catalog.mjs";
 import {preferences, language, validId, changeBuild, BUILDS_MAX} from "./settings.mjs";
 import {calculate, stopCalculation, validate} from "./recommend-request.mjs";
+import {questSource} from "./quest-source.mjs";
 
 const page = JSON.parse($("page-data").textContent);
 const prefs = preferences();
@@ -64,6 +65,15 @@ window.openSharedBuild = (read, saved) => {
 
 const cache = dataCache();
 const restored = cache.restore();
+const quests = questSource(() => {
+  const q = quests.status;
+  showQuests(q);
+  if (state.data && state.questRev !== q.rev) {
+    closeRecommendation();
+    hideRoutePop();
+    loadHome();
+  }
+});
 let initial;
 function status() {
   const {ready, checked, problem, partial, updating, revision, memory} = cache.status;
@@ -78,7 +88,7 @@ function status() {
   if (prefs.problem) messages.push(t("web." + prefs.problem));
   return {
     message: messages.join(" · "), failed: !!(problem || memory || prefs.problem),
-    updating, revision, quests: {rev: 0},
+    updating, revision, quests: quests.status,
   };
 }
 
@@ -110,10 +120,11 @@ window.pollData = async () => {
 const loadList = window.loadHome;
 window.loadHome = async () => {
   const previous = state.revision;
+  const previousQuests = state.questRev;
   await loadList();
   if (!state.data || $("build").hidden) return;
   if (!builder.data) route();
-  else if (previous !== state.revision) await builderRefresh();
+  else if (previous !== state.revision || previousQuests !== state.questRev) await builderRefresh();
 };
 
 // 갱신으로 낀 부품이나 그 자리가 사라진 경우, 이전 조립을 비우거나 새 자료와 섞지 않는다.
@@ -151,7 +162,7 @@ window.addEventListener("hashchange", closeRecommendation);
 async function requestRecommendation(body, range) {
   stopCalculation();
   const detail = validate(body, range, id => builder.data?.gun.id === id ? builder.data :
-    cache.status.ready && gunDetails(cache.files, page.corrections, prefs.value, window.LANG)(id), failure);
+    cache.status.ready && gunDetails(cache.files, page.corrections, prefs.value, window.LANG, quests.done)(id), failure);
   if (range && dialog.open) {
     // 구매 조건을 바꾼 뒤 이전 결과를 적용하거나 옛 막대로 다시 요청하지 못하게 한다.
     rec.results = null;
@@ -179,15 +190,48 @@ async function save(change, build = false) {
   }
 }
 
+window.renderQuestState = () => {
+  const line = document.querySelector("#setProgress .q-state");
+  if (!line) return;
+  const q = quests.status;
+  const keys = {unset: "web.noLogs", ok: "quests.done", reading: "quests.reading",
+    noFolder: "quests.badFolder", error: q.permission ? "web.permission" : "quests.error"};
+  const bad = q.state === "error" || q.state === "noFolder";
+  line.className = "q-state" + (bad ? " warn" : q.state === "ok" ? " ok" : "");
+  line.textContent = t(keys[q.state], {n: q.done});
+  if (q.done && bad) line.textContent += " " + t("web.previous", {n: q.done});
+  const actions = $("logActions");
+  actions.replaceChildren();
+  function button(key, click) {
+    const node = el("button", "btn", t("web." + key));
+    node.type = "button";
+    node.onclick = click;
+    actions.append(node);
+  }
+  if (q.permission) button("allow", quests.allow);
+  if (q.state !== "reading") button(quests.picker ? "chooseGame" : "chooseLogs", quests.choose);
+  if (quests.canForget) button("forget", quests.forget);
+  const warning = $("logWarning");
+  warning.hidden = !q.warning;
+  warning.textContent = q.warning ? t("web." + q.warning) : "";
+};
+
 window.renderProgressTab = () => {
   const target = $("setProgress");
-  if (!state.data) {
-    target.replaceChildren(el("p", "note", cache.status.problem ? status().message : t("common.loading")));
-    return;
-  }
-  const levels = setSection(t("levels.title"), t("levels.note"));
-  levels.append(levelGrid());
-  target.replaceChildren(levels, el("p", "set-item set-help", t("web.quests")));
+  // 총 목록을 받지 못한 상태에서도 기억한 폴더를 잊을 수 있다.
+  const levels = state.data ? setSection(t("levels.title"), t("levels.note")) :
+    el("p", "note", cache.status.problem ? status().message : t("common.loading"));
+  if (state.data) levels.append(levelGrid());
+  const logs = setSection(t("quests.title"), t("quests.hint"));
+  const line = el("p", "q-state");
+  line.setAttribute("role", "status");
+  const actions = el("div", "set-actions"), warning = el("p", "set-result bad");
+  actions.id = "logActions";
+  warning.id = "logWarning";
+  logs.append(line, el("p", "set-help", t(quests.picker ? "web.pickHint" : "web.inputHint")),
+    el("p", "set-help", t("web.privacy")), actions, warning);
+  target.replaceChildren(levels, logs);
+  renderQuestState();
   if (prefs.problem) target.prepend(el("p", "set-result bad set-error", t("web." + prefs.problem)));
 };
 
@@ -198,12 +242,12 @@ window.api = async (path, body) => {
     if (!/^[\p{L}\p{N}]{1,64}$/u.test(id)) throw failure(undefined, 404);
     await (initial ??= startData());
     if (!cache.status.ready) throw failure(status().message, 503);
-    const detail = gunDetails(cache.files, page.corrections, prefs.value, window.LANG)(id);
+    const detail = gunDetails(cache.files, page.corrections, prefs.value, window.LANG, quests.done)(id);
     if (!detail) throw failure(t("build.notFound"), 404);
     if (builder.data?.gun.id === id && !fitsCurrentBuild(detail)) throw failure(t("web.changedParts"), 409);
     // 자료가 교체되면 이전 부품 목록으로 계산한 후보를 적용할 수 없게 한다.
     closeRecommendation();
-    return {...detail, maxPlayerLevel: maxLevel(cache.files), data: status()};
+    return {...detail, quests: quests.status, maxPlayerLevel: maxLevel(cache.files), data: status()};
   }
   switch (path) {
     case "/api/recommend":
@@ -216,7 +260,7 @@ window.api = async (path, body) => {
         if ($("settings").open && settingsTab === "progress") renderProgressTab();
         throw Object.assign(new Error(data.message), {json: {data}});
       }
-      const home = guns(cache.files, page.corrections, prefs.value, window.LANG);
+      const home = guns(cache.files, page.corrections, prefs.value, window.LANG, quests.done);
       return {...home, maxPlayerLevel: maxLevel(cache.files), data};
     }
     case "/api/data/refresh":
@@ -276,3 +320,4 @@ window.api = async (path, body) => {
 };
 
 document.body.hidden = false;
+quests.start();

@@ -106,6 +106,7 @@ def make_app(base):
         bundle["web"] = read_json(WEB / "i18n/home" / f"{lang}.json")
         bundle["settings"]["langAuto"] = bundle["web"]["auto"]
         bundle["settings"]["chipHint"] = bundle["web"]["chipHint"]
+        bundle["setup"]["later"] += " " + bundle["web"]["quests"]
         for key in re.findall(r"\[\[([\w.]+)\]\]", markup):
             text = bundle
             for part in key.split("."):
@@ -126,7 +127,8 @@ def make_app(base):
         raise ValueError("웹 홈에 채우지 않은 부분이 있음")
     page = page.replace("{{PAGE_DATA}}", json.dumps(payload, ensure_ascii=False).replace("<", "\\u003c"))
     assets = {name: WEB / name for name in ("home.css", "start.mjs", "data.mjs", "cache.mjs", "catalog.mjs", "settings.mjs",
-                                           "recommend.mjs", "recommend-worker.mjs", "recommend-request.mjs")}
+                                           "recommend.mjs", "recommend-worker.mjs", "recommend-request.mjs",
+                                           "quest-log.mjs", "quest-worker.mjs", "quest-source.mjs")}
     for name in ("i18n.js", "home.js", "builder.js", "builds.js", "recommend.js", "style.css", "icons/ModBench.svg", "icons/favicon.svg",
                  "quinni/quinni-hello.png", "quinni/quinni-error.png", "quinni/quinni-empty.png", "quinni/quinni-chibi.png"):
         assets["static/" + name] = ROOT / "app/static" / name
