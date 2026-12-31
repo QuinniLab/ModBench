@@ -298,6 +298,7 @@
     "notFound": "No build meets these settings. Here is the closest one.",
     "nothing": "No build can be made.",
     "noParts": "There are no parts to recommend.",
+    "noBuyableParts": "This gun cannot be built using only parts you can buy now. Uncheck 'Only parts you can buy now' to include parts you cannot buy yet.",
     "lockOn": "Lock this slot (the recommendation won't change it)",
     "lockOff": "Unlock",
     "notFoundInTime": "Too many incompatible parts to find a matching build in time. Here is the closest one. Locking the parts you want makes it faster.",

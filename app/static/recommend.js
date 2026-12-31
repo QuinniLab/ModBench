@@ -21,6 +21,8 @@ async function openRecommend() {
   if (!builder.data) return;
   hideRoutePop();
   rec.results = null;
+  rec.ergoMin = null;
+  rec.recoilMax = null;
   rec.movedReasons = {};
   $("recTitle").textContent = t("rec.title", { gun: builder.data.gun.shortName || builder.data.gun.name });
   $("recBody").replaceChildren(el("p", "note", t("rec.loadingRange")));
@@ -31,14 +33,30 @@ async function openRecommend() {
 // 막대 범위 받기 (고정·'지금 살 수 있는 것만'이 바뀌면 다시)
 async function loadRecRange(resetValues) {
   const ticket = ++rec.ticket;
+  const params = { gun: builder.data.gun.id, locks: lockedSlots(), onlyBuyable: rec.onlyBuyable, current: builder.build };
+  const isCurrent = () => ticket === rec.ticket && $("recDialog").open;
   try {
-    const res = await api("/api/recommend/range", { gun: builder.data.gun.id, locks: lockedSlots(), onlyBuyable: rec.onlyBuyable, current: builder.build });
-    if (ticket !== rec.ticket) return;
+    const res = await api("/api/recommend/range", params);
+    if (!isCurrent()) return;
     rec.front = res.front;
   } catch (error) {
-    if (ticket !== rec.ticket) return;
+    if (!isCurrent()) return;
     rec.front = [];
-    $("recBody").replaceChildren(el("p", "set-result bad", error.message));
+    renderRecommend(error.message);
+    return;
+  }
+  if (!rec.front.length && params.onlyBuyable) {
+    // 살 수 있는 조건만 풀어 원인을 확인하고, 막대 범위와 체크 상태는 그대로 둠.
+    // 웹은 범위를 요청할 때 창 내용을 계산 중 글로 바꾸므로, 확인이 끝난 뒤에 한 번만 그림.
+    $("recBody").replaceChildren(el("p", "note", t("rec.loadingRange")));
+    let message = t("rec.noParts");
+    try {
+      const unrestricted = await api("/api/recommend/range", { ...params, onlyBuyable: false });
+      if (unrestricted.front.length) message = t("rec.noBuyableParts");
+    } catch {
+      // 원인을 확인하지 못하면 기존 빈 범위 안내를 유지.
+    }
+    if (isCurrent()) renderRecommend(message);
     return;
   }
   const r = recRange();
@@ -124,11 +142,17 @@ function fitRecValues(range, moved) {
   return notices.join(" ");
 }
 
-function renderRecommend() {
+function renderRecommend(emptyMessage = t("rec.noParts")) {
   const body = $("recBody");
   const r = recRange();
+  const opts = el("div", "rec-opts");
+  const only = recCheck(t("rec.onlyBuyable"), rec.onlyBuyable, (v) => { rec.onlyBuyable = v; loadRecRange(false); });
+  opts.append(only);
+  const locks = Object.keys(lockedSlots()).length;
   if (!r) {
-    body.replaceChildren(el("p", "set-result bad", t("rec.noParts")));
+    const message = el("p", "set-result bad", emptyMessage);
+    body.replaceChildren(message, opts);
+    if (locks) body.append(el("p", "set-help", t("rec.locks", { n: locks })));
     return;
   }
   const notice = fitRecValues(r);
@@ -144,8 +168,6 @@ function renderRecommend() {
   moved.setAttribute("role", "status");
   const help = el("p", "rec-help", t("rec.rangeHelp"));
 
-  const opts = el("div", "rec-opts");
-  const only = recCheck(t("rec.onlyBuyable"), rec.onlyBuyable, (v) => { rec.onlyBuyable = v; loadRecRange(false); });
   const budgetBox = el("div", "rec-budget");
   const budgetInput = el("input");
   budgetInput.type = "number";
@@ -156,9 +178,8 @@ function renderRecommend() {
   budgetInput.onchange = () => { const v = Math.round(Number(budgetInput.value)); if (v >= 0) rec.budget = v; else budgetInput.value = rec.budget; };
   const budget = recCheck(t("rec.budget"), rec.useBudget, (v) => { rec.useBudget = v; budgetInput.disabled = !v; });
   budgetBox.append(budget, budgetInput, el("span", "", "₽"));
-  opts.append(only, budgetBox);
+  opts.append(budgetBox);
 
-  const locks = Object.keys(lockedSlots()).length;
   const lockNote = el("p", "set-help", (locks ? t("rec.locks", { n: locks }) : t("rec.lockHint")) + " " + t("rec.magazineKept"));
 
   const make = el("button", "btn primary rec-make", t("rec.make"));
@@ -238,11 +259,11 @@ async function makeRecommend() {
       ergoMin: rec.ergoMin, recoilMax: rec.recoilMax, budget: rec.useBudget ? rec.budget : null,
       current: builder.build, // 조건을 만족하면 첫 답 (적어도 지금보다 나쁜 추천은 안 나옴)
     });
-    if (ticket !== rec.ticket) return;
+    if (ticket !== rec.ticket || !$("recDialog").open) return;
     rec.results = res;
     renderRecResults();
   } catch (error) {
-    if (ticket !== rec.ticket) return;
+    if (ticket !== rec.ticket || !$("recDialog").open) return;
     results.replaceChildren(el("p", "set-result bad", error.message));
   } finally {
     button.disabled = false;
