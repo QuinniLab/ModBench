@@ -7,7 +7,7 @@
 .folder-box .set-actions { margin: 0; }
 .folder-box .btn { height: 32px; line-height: 30px; padding: 0 14px; }
 .path-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.path-row code { padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; user-select: all; overflow-wrap: anywhere; }
+.path-row code { font-family: Consolas, "Segoe UI", sans-serif; font-size: 13px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; user-select: all; overflow-wrap: anywhere; }
 .al-item.err .al-code { max-width: 45%; overflow-wrap: anywhere; }
 .al-text { min-width: 0; overflow-wrap: anywhere; }
 #alertsCopy { grid-column: 1 / -1; }
