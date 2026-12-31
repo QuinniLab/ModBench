@@ -4,7 +4,7 @@
 // builder·el·api·t (builder.js·home.js), priceText (builder.js) 를 같이 씀
 
 const rec = {
-  front: [],       // 만들 수 있는 (에르고, 수직 반동) 끝선 — 막대 범위·가능 여부 (같이 못 쓰는 부품은 안 따진 대략)
+  front: [],       // 만들 수 있는 (에르고, 수직 반동) 끝선 — 막대 범위·한계 (같이 못 쓰는 부품은 안 따진 대략)
   ergoMin: null,
   recoilMax: null,
   onlyBuyable: true,
@@ -62,9 +62,41 @@ function recRange() {
   return { e0: Math.floor(Math.min(...es)), e1: Math.ceil(Math.max(...es)), r0: Math.min(...rs), r1: Math.max(...rs) };
 }
 
-// 지금 막대 값으로 만들 수 있나 (끝선에 에르고 이상·반동 이하인 점이 있나)
-function recPossible() {
-  return rec.front.some(([e, r]) => e >= rec.ergoMin - 1e-9 && r <= rec.recoilMax);
+// 에르고 조건에서 가장 낮은 반동, 반동 조건에서 가장 높은 에르고
+function recMinRecoil(ergo) {
+  let min = Infinity;
+  for (const [e, r] of rec.front) {
+    if (e >= ergo) min = Math.min(min, r);
+  }
+  return Math.ceil(min);
+}
+
+function recMaxErgo(recoil) {
+  let max = -Infinity;
+  for (const [e, r] of rec.front) {
+    if (r <= recoil) max = Math.max(max, e);
+  }
+  return Math.floor(max);
+}
+
+// 전체 막대 범위는 그대로 두고, 어느 조합으로도 못 가는 값에서 멈춤.
+function fitRecValues(range, moved) {
+  const beforeErgo = rec.ergoMin;
+  const beforeRecoil = rec.recoilMax;
+  rec.ergoMin = clamp(rec.ergoMin, range.e0, recMaxErgo(Infinity));
+  rec.recoilMax = clamp(rec.recoilMax, recMinRecoil(-Infinity), range.r1);
+
+  // 처음 열거나 범위를 다시 받을 때도 에르고를 먼저 맞춤.
+  if (moved === "recoil") {
+    rec.ergoMin = Math.min(rec.ergoMin, recMaxErgo(rec.recoilMax));
+  } else {
+    rec.recoilMax = Math.max(rec.recoilMax, recMinRecoil(rec.ergoMin));
+  }
+
+  const notices = [];
+  if (moved !== "ergo" && rec.ergoMin !== beforeErgo) notices.push(t("rec.ergoMoved"));
+  if (moved !== "recoil" && rec.recoilMax !== beforeRecoil) notices.push(t("rec.recoilMoved"));
+  return notices.join(" ");
 }
 
 function renderRecommend() {
@@ -74,9 +106,18 @@ function renderRecommend() {
     body.replaceChildren(el("p", "set-result bad", t("rec.noParts")));
     return;
   }
-  const ergo = recSlider(t("rec.ergoMin"), rec.ergoMin, r.e0, r.e1, 1, (v) => { rec.ergoMin = v; updatePossible(); });
-  const recoil = recSlider(t("rec.recoilMax"), rec.recoilMax, r.r0, r.r1, 1, (v) => { rec.recoilMax = v; updatePossible(); });
-  const possible = el("p", "rec-possible");
+  const notice = fitRecValues(r);
+  const ergo = recSlider(t("rec.ergoMin"), rec.ergoMin, r.e0, r.e1, 1, (v) => {
+    rec.ergoMin = v;
+    updateSliders(fitRecValues(r, "ergo"));
+  });
+  const recoil = recSlider(t("rec.recoilMax"), rec.recoilMax, r.r0, r.r1, 1, (v) => {
+    rec.recoilMax = v;
+    updateSliders(fitRecValues(r, "recoil"));
+  });
+  const moved = el("p", "rec-moved");
+  moved.setAttribute("role", "status");
+  const help = el("p", "rec-help", t("rec.rangeHelp"));
 
   const opts = el("div", "rec-opts");
   const only = recCheck(t("rec.onlyBuyable"), rec.onlyBuyable, (v) => { rec.onlyBuyable = v; loadRecRange(false); });
@@ -100,14 +141,15 @@ function renderRecommend() {
   make.onclick = makeRecommend;
 
   const results = el("div", "rec-results");
-  body.replaceChildren(ergo, recoil, possible, opts, lockNote, make, results);
-  updatePossible();
+  body.replaceChildren(ergo.box, recoil.box, moved, help, opts, lockNote, make, results);
+  updateSliders(notice);
   if (rec.results) renderRecResults();
 
-  function updatePossible() {
-    const ok = recPossible();
-    possible.textContent = ok ? t("rec.possible") : t("rec.impossible");
-    possible.className = "rec-possible " + (ok ? "ok" : "bad");
+  // 입력 요소를 새로 만들지 않고 값과 안내만 바꿈 (드래그와 키보드 초점 유지).
+  function updateSliders(notice) {
+    ergo.update(rec.ergoMin, t("rec.ergoLimit", { n: recMaxErgo(rec.recoilMax) }));
+    recoil.update(rec.recoilMax, t("rec.recoilLimit", { n: recMinRecoil(rec.ergoMin) }));
+    moved.textContent = notice;
   }
 }
 
@@ -122,9 +164,17 @@ function recSlider(label, value, lo, hi, step, onInput) {
   input.max = hi;
   input.step = step;
   input.value = value;
-  input.oninput = () => { const v = Number(input.value); val.textContent = String(v); onInput(v); };
-  box.append(head, input);
-  return box;
+  input.oninput = () => onInput(Number(input.value));
+  const limit = el("span", "rec-limit");
+  box.append(head, input, limit);
+  return {
+    box,
+    update(v, text) {
+      input.value = v;
+      val.textContent = String(v);
+      limit.textContent = text;
+    },
+  };
 }
 
 function recCheck(label, on, onChange) {
