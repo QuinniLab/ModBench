@@ -12,6 +12,7 @@ const rec = {
   budget: 300000,
   ticket: 0,       // 늦게 온 응답이 새 요청을 덮지 않게
   results: null,
+  movedReasons: {},
 };
 
 const REC_GOALS = { cheap: "rec.goalCheap", recoil: "rec.goalRecoil", ergo: "rec.goalErgo", closest: "rec.goalClosest" };
@@ -20,6 +21,7 @@ async function openRecommend() {
   if (!builder.data) return;
   hideRoutePop();
   rec.results = null;
+  rec.movedReasons = {};
   $("recTitle").textContent = t("rec.title", { gun: builder.data.gun.shortName || builder.data.gun.name });
   $("recBody").replaceChildren(el("p", "note", t("rec.loadingRange")));
   $("recDialog").showModal();
@@ -81,21 +83,44 @@ function recMaxErgo(recoil) {
 
 // 전체 막대 범위는 그대로 두고, 어느 조합으로도 못 가는 값에서 멈춤.
 function fitRecValues(range, moved) {
+  const reasons = rec.movedReasons;
+  if (moved) delete reasons[moved];
   const beforeErgo = rec.ergoMin;
   const beforeRecoil = rec.recoilMax;
   rec.ergoMin = clamp(rec.ergoMin, range.e0, recMaxErgo(Infinity));
   rec.recoilMax = clamp(rec.recoilMax, recMinRecoil(-Infinity), range.r1);
+  if (rec.ergoMin !== beforeErgo) reasons.ergo = rec.ergoMin > beforeErgo ? "min" : "max";
+  if (rec.recoilMax !== beforeRecoil) reasons.recoil = rec.recoilMax > beforeRecoil ? "min" : "max";
 
   // 처음 열거나 범위를 다시 받을 때도 에르고를 먼저 맞춤.
   if (moved === "recoil") {
-    rec.ergoMin = Math.min(rec.ergoMin, recMaxErgo(rec.recoilMax));
+    const limit = recMaxErgo(rec.recoilMax);
+    if (rec.ergoMin > limit) reasons.ergo = "other";
+    rec.ergoMin = Math.min(rec.ergoMin, limit);
   } else {
-    rec.recoilMax = Math.max(rec.recoilMax, recMinRecoil(rec.ergoMin));
+    const limit = recMinRecoil(rec.ergoMin);
+    if (rec.recoilMax < limit) reasons.recoil = "other";
+    rec.recoilMax = Math.max(rec.recoilMax, limit);
   }
 
+  // 따라간 막대가 아직 한계에 있으면 이유를 현재 값으로 다시 표시.
   const notices = [];
-  if (moved !== "ergo" && rec.ergoMin !== beforeErgo) notices.push(t("rec.ergoMoved"));
-  if (moved !== "recoil" && rec.recoilMax !== beforeRecoil) notices.push(t("rec.recoilMoved"));
+  if (reasons.ergo === "other" && rec.ergoMin === recMaxErgo(rec.recoilMax)) {
+    notices.push(t("rec.ergoMovedByRecoil", { recoil: rec.recoilMax, ergo: rec.ergoMin }));
+  } else if ((reasons.ergo === "min" && rec.ergoMin === range.e0) ||
+             (reasons.ergo === "max" && rec.ergoMin === recMaxErgo(Infinity))) {
+    notices.push(t("rec.ergoMovedByRange", { n: rec.ergoMin }));
+  } else {
+    delete reasons.ergo;
+  }
+  if (reasons.recoil === "other" && rec.recoilMax === recMinRecoil(rec.ergoMin)) {
+    notices.push(t("rec.recoilMovedByErgo", { ergo: rec.ergoMin, recoil: rec.recoilMax }));
+  } else if ((reasons.recoil === "min" && rec.recoilMax === recMinRecoil(-Infinity)) ||
+             (reasons.recoil === "max" && rec.recoilMax === range.r1)) {
+    notices.push(t("rec.recoilMovedByRange", { n: rec.recoilMax }));
+  } else {
+    delete reasons.recoil;
+  }
   return notices.join(" ");
 }
 
@@ -147,8 +172,10 @@ function renderRecommend() {
 
   // 입력 요소를 새로 만들지 않고 값과 안내만 바꿈 (드래그와 키보드 초점 유지).
   function updateSliders(notice) {
-    ergo.update(rec.ergoMin, t("rec.ergoLimit", { n: recMaxErgo(rec.recoilMax) }));
-    recoil.update(rec.recoilMax, t("rec.recoilLimit", { n: recMinRecoil(rec.ergoMin) }));
+    const emax = recMaxErgo(rec.recoilMax);
+    const rmin = recMinRecoil(rec.ergoMin);
+    ergo.update(rec.ergoMin, t("rec.ergoLimit", { n: emax }), emax, "right");
+    recoil.update(rec.recoilMax, t("rec.recoilLimit", { n: rmin }), rmin, "left");
     moved.textContent = notice;
   }
 }
@@ -169,10 +196,22 @@ function recSlider(label, value, lo, hi, step, onInput) {
   box.append(head, input, limit);
   return {
     box,
-    update(v, text) {
+    update(v, text, boundary, side) {
       input.value = v;
       val.textContent = String(v);
       limit.textContent = text;
+      // 손잡이 중심은 양 끝에서 반지름만큼 안쪽에 있음 (CSS 손잡이 지름 16px).
+      const position = (n) => {
+        const ratio = hi === lo ? 0 : clamp((n - lo) / (hi - lo), 0, 1);
+        return `calc(${ratio * 100}% + ${8 - ratio * 16}px)`;
+      };
+      const none = side === "right" ? boundary >= hi : boundary <= lo;
+      const all = side === "right" ? boundary < lo : boundary > hi;
+      const badWidth = none ? "0px" : all ? "100%" :
+        side === "right" ? `calc(100% - ${position(boundary)})` : position(boundary);
+      input.style.setProperty("--rec-fill", position(Number(input.value)));
+      input.style.setProperty("--rec-bad-width", badWidth);
+      input.style.setProperty("--rec-bad-side", side);
     },
   };
 }
