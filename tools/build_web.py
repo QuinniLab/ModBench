@@ -166,7 +166,6 @@ def make_app(base):
         bundle["web"] = read_json(WEB / "i18n/home" / f"{lang}.json")
         bundle["settings"]["langAuto"] = bundle["web"]["auto"]
         bundle["settings"]["chipHint"] = bundle["web"]["chipHint"]
-        bundle["setup"]["later"] += " " + bundle["web"]["quests"]
         web = bundle["web"]
         bundle["whatsNew"]["historyHelp"] = web["historyHelp"]
         alerts = bundle["alerts"]
