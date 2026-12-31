@@ -252,38 +252,41 @@ async function save(change, build = false) {
 }
 
 window.renderQuestState = () => {
-  const line = document.querySelector("#setProgress .q-state");
-  if (!line) return;
   const q = quests.status;
-  const keys = {unset: "web.noLogs", ok: "quests.done", reading: "quests.reading",
+  const keys = {ok: "web.connected", reading: "quests.reading",
     noFolder: "quests.badFolder", error: q.permission ? "web.permission" : "quests.error"};
   const bad = q.state === "error" || q.state === "noFolder";
-  line.className = "q-state" + (bad ? " warn" : q.state === "ok" ? " ok" : "");
-  line.textContent = t(keys[q.state], {n: q.done});
-  if (q.done && bad) line.textContent += " " + t("web.previous", {n: q.done});
-  const actions = $("logActions");
-  actions.replaceChildren();
-  function button(key, click) {
-    const node = el("button", "btn", t("web." + key));
-    node.type = "button";
-    node.onclick = click;
-    actions.append(node);
+  // 처음 설정 창과 설정 '내 진행'에 같은 상자가 있어 둘 다 고친다.
+  for (const box of document.querySelectorAll(".folder-box")) {
+    const line = box.querySelector(".q-state");
+    line.hidden = q.state === "unset";
+    line.className = "q-state" + (bad ? " warn" : q.state === "ok" ? " ok" : "");
+    line.textContent = keys[q.state] ? t(keys[q.state], {n: q.done}) : "";
+    if (q.done && bad) line.textContent += " " + t("web.previous", {n: q.done});
+    const actions = box.querySelector(".set-actions");
+    actions.replaceChildren();
+    const button = (key, click) => {
+      const node = el("button", "btn", t("web." + key));
+      node.type = "button";
+      node.onclick = click;
+      actions.append(node);
+    };
+    if (q.permission) button("allow", quests.allow);
+    if (q.state !== "reading") button(quests.picker ? "chooseGame" : "chooseLogs", quests.choose);
+    if (quests.canForget) button("forget", quests.forget);
+    const warning = box.querySelector(".set-result");
+    warning.hidden = !q.warning;
+    warning.textContent = q.warning ? t("web." + q.warning) : "";
   }
-  if (q.permission) button("allow", quests.allow);
-  if (q.state !== "reading") button(quests.picker ? "chooseGame" : "chooseLogs", quests.choose);
-  if (quests.canForget) button("forget", quests.forget);
-  const warning = $("logWarning");
-  warning.hidden = !q.warning;
-  warning.textContent = q.warning ? t("web." + q.warning) : "";
 };
 
 // 게임의 보통 설치 위치. 폴더 고르기 창의 주소 칸에 붙여 넣게 한다.
 const GAME_PATH = "C:\\Battlestate Games\\Escape from Tarkov";
 
 // 폴더 고르기 창이 없는 브라우저(input 방식)는 고른 폴더를 통째로 훑으므로 Logs 까지 안내한다.
-function folderGuide() {
+function folderBox() {
   const path = quests.picker ? GAME_PATH : GAME_PATH + "\\Logs";
-  const box = el("div", "path-guide"), row = el("div", "path-row"), msg = el("span", "set-help");
+  const box = el("div", "folder-box"), row = el("div", "path-row"), msg = el("span", "set-help");
   const copy = el("button", "btn", t("web.copyPath"));
   copy.type = "button";
   msg.setAttribute("role", "status");
@@ -296,10 +299,22 @@ function folderGuide() {
     }
   };
   row.append(el("code", "", path), copy, msg);
-  box.append(el("p", "set-help", t("web.pathLabel")), row,
-    el("p", "set-help", t(quests.picker ? "web.pathSteps" : "web.pathStepsInput")));
+  const line = el("p", "q-state"), warning = el("p", "set-result bad");
+  line.setAttribute("role", "status");
+  box.append(el("h3", "", t("web.folderTitle")),
+    el("p", "set-help", t("web.questHint", {mode: t(MODE_NAMES[active.mode])})),
+    el("p", "set-help", t(quests.picker ? "web.pathSteps" : "web.pathStepsInput")), row,
+    el("p", "set-help", t(quests.picker ? "web.pickHint" : "web.inputHint")),
+    el("div", "set-actions"), line, warning);
   return box;
 }
+
+const renderSetupLevels = window.renderSetup;
+window.renderSetup = () => {
+  renderSetupLevels();
+  $("setupBody").lastElementChild.before(folderBox());
+  renderQuestState();
+};
 
 window.renderProgressTab = () => {
   const target = $("setProgress");
@@ -307,14 +322,8 @@ window.renderProgressTab = () => {
   const levels = state.data ? setSection(t("levels.title"), t("levels.note")) :
     el("p", "note", active.cache.status.problem ? status().message : t("common.loading"));
   if (state.data) levels.append(levelGrid());
-  const logs = setSection(t("quests.title"), t("web.questHint", {mode: t(MODE_NAMES[active.mode])}));
-  const line = el("p", "q-state");
-  line.setAttribute("role", "status");
-  const actions = el("div", "set-actions"), warning = el("p", "set-result bad");
-  actions.id = "logActions";
-  warning.id = "logWarning";
-  logs.append(line, el("p", "set-help", t(quests.picker ? "web.pickHint" : "web.inputHint")),
-    el("p", "set-help", t("web.privacy")), folderGuide(), actions, warning);
+  const logs = el("div", "set-item");
+  logs.append(folderBox());
   target.replaceChildren(levels, logs);
   renderQuestState();
   if (prefs.problem) target.prepend(el("p", "set-result bad set-error", t("web." + prefs.problem)));

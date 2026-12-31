@@ -2,8 +2,12 @@
 .build-chip .build-del { flex-shrink: 0; align-self: stretch; height: auto; }
 .topbar .search { margin-right: auto; }
 .home-top .recent:empty { display: none; }
+.folder-box { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; }
+.folder-box h3, .folder-box p { margin: 0; }
+.folder-box .set-actions { margin: 0; }
+.folder-box .btn { height: 32px; line-height: 30px; padding: 0 14px; }
 .path-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.path-row code { user-select: all; overflow-wrap: anywhere; }
+.path-row code { padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; user-select: all; overflow-wrap: anywhere; }
 .al-item.err .al-code { max-width: 45%; overflow-wrap: anywhere; }
 .al-text { min-width: 0; overflow-wrap: anywhere; }
 #alertsCopy { grid-column: 1 / -1; }
