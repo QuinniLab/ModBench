@@ -26,7 +26,7 @@ def release_info():
     def numbers(text):
         return tuple(map(int, text.split(".")))
 
-    rows = read_json(ROOT / "data/release_notes.json")
+    rows = read_json(WEB / "release_notes.json")  # 웹용 글 (홈페이지 news.json 은 data/ 것)
     valid = [key for key, row in rows.items() if isinstance(row, dict)
              and re.fullmatch(r"\d{1,4}(\.\d{1,4}){1,3}", key) and numbers(key) <= numbers(plain)]
     notes = {"ko": [], "en": []}
