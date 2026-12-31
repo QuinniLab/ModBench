@@ -2,7 +2,7 @@
 import {modeCaches} from "./cache.mjs";
 import {guns, gunDetails, maxLevel, userLevels} from "./catalog.mjs";
 import {preferences, language, validId, changeBuild, clean, levelChange, MODES, BUILDS_MAX,
-  BUILDS_FILE_MAX, exportBuilds, parseBuilds, appendBuilds} from "./settings.mjs";
+  BUILDS_FILE_MAX, FAVORITES_MAX, PART_FAVORITES_MAX, hasFileData, exportBuilds, parseBuilds, appendBuilds} from "./settings.mjs";
 import {calculate, stopCalculation, validate} from "./recommend-request.mjs";
 import {questSource} from "./quest-source.mjs";
 
@@ -54,13 +54,13 @@ function applyLanguage() {
 
 // 목록을 그렸을 때와 조립을 열었을 때의 원본은 따로 기억한다.
 // 최근 본 총이나 레벨을 저장하면서 다른 탭의 새 값이 들어올 수 있다.
-let displayed = [], editing;
+let displayed = [], editing, saveFile;
 const drawBuilds = window.renderBuilds, openShared = window.openSharedBuild;
 window.renderBuilds = () => {
   displayed = state.data?.settings.builds || [];
   drawBuilds();
-  const saveFile = dialogButton(t("web.exportBuilds"), "chip btn", downloadBuilds);
-  saveFile.disabled = !displayed.length;
+  saveFile = dialogButton(t("web.exportBuilds"), "chip btn", downloadBuilds);
+  saveFile.disabled = !hasFileData(prefs.value);
   const input = el("input");
   input.type = "file";
   input.accept = ".json,application/json";
@@ -80,18 +80,34 @@ window.renderBuilds = () => {
 async function syncBuilds() {
   // 이미 누른 삭제 버튼이 기억한 원본은 해당 저장 처리가 끝날 때까지 유지한다.
   while (pendingSaves) await saveQueue;
-  if (!state.data) return;
-  if (JSON.stringify(state.data.settings.builds) === JSON.stringify(prefs.value.builds)) return;
-  state.data.settings.builds = prefs.value.builds;
-  renderBuilds();
+  const {builds, favorites, partFavorites} = prefs.value;
+  const differs = (a, b) => JSON.stringify(a) !== JSON.stringify(b);
+  if (state.data) {
+    const settings = state.data.settings;
+    const redrawGuns = differs(settings.favorites, favorites);
+    Object.assign(settings, {builds, favorites, partFavorites});
+    if (differs(displayed, builds)) renderBuilds();
+    if (redrawGuns) { renderTypes(); renderGrid(); }
+  }
+  if (builder.data && differs(builder.data.settings.partFavorites, partFavorites)) {
+    builder.data.settings.partFavorites = partFavorites;
+    renderPick();
+  }
+  if (saveFile) saveFile.disabled = !hasFileData(prefs.value);
 }
+
+// 같은 탭에서 별을 눌러도 파일 저장 버튼과 다른 화면의 별을 맞춘다.
+const toggleGunStar = window.toggleFavorite, togglePartStar = window.togglePartFavorite;
+window.toggleFavorite = (id, on) => { toggleGunStar(id, on); syncBuilds(); };
+window.togglePartFavorite = (id, on) => { togglePartStar(id, on); syncBuilds(); };
 
 async function downloadBuilds() {
   try {
+    while (pendingSaves) await saveQueue;
     await prefs.update(null, true);
     await syncBuilds();
-    if (!prefs.value.builds.length) return alert(t("web.emptyFile"));
-    const blob = new Blob([exportBuilds(prefs.value.builds)], {type: "application/json"});
+    if (!hasFileData(prefs.value)) return alert(t("web.emptyFile"));
+    const blob = new Blob([exportBuilds(prefs.value)], {type: "application/json"});
     const url = URL.createObjectURL(blob);
     const link = el("a");
     link.href = url;
@@ -108,18 +124,26 @@ async function downloadBuilds() {
 async function importBuilds(file) {
   try {
     if (file.size > BUILDS_FILE_MAX) throw new Error("largeFile");
-    const builds = parseBuilds(await file.text());
-    await prefs.update(user => appendBuilds(user, builds), true);
+    const imported = parseBuilds(await file.text());
+    while (pendingSaves) await saveQueue;
+    let counts;
+    await prefs.update(user => {
+      const merged = appendBuilds(user, imported);
+      counts = {n: imported.builds.length, guns: merged.favorites.length - user.favorites.length,
+        parts: merged.partFavorites.length - user.partFavorites.length};
+      return merged;
+    }, true);
     await syncBuilds();
-    alert(t("web.importedBuilds", {n: builds.length}));
+    alert(t("web.importedBuilds", counts));
   } catch (error) {
     const keys = {invalidFile: "web.invalidFile", emptyFile: "web.emptyFile", largeFile: "web.largeFile",
-      full: "web.importFull", unsaved: "web.saveFailed"};
-    alert(t(keys[error.message] || "web.importFailed", {n: BUILDS_MAX}));
+      full: "web.importFull", favoritesFull: "web.favoritesFull", partFavoritesFull: "web.partFavoritesFull",
+      unsaved: "web.importSaveFailed"};
+    alert(t(keys[error.message] || "web.importFailed", {n: BUILDS_MAX, guns: FAVORITES_MAX, parts: PART_FAVORITES_MAX}));
   }
 }
 
-// 다른 탭에서 처음 조립을 저장하거나 마지막 조립을 지워도 버튼 상태를 맞춘다.
+// 다른 탭에서 조립이나 즐겨찾기를 바꿔도 화면을 맞춘다.
 window.addEventListener("storage", async event => {
   if (event.key !== "modbench:settings" && event.key !== null) return;
   try {

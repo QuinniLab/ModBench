@@ -10,6 +10,8 @@ const ids = (value, max) => [...new Set(list(value).filter(validId))].slice(0, m
 const level = (v, max) => Number.isInteger(v) && v >= 1 && v <= max;
 const hexId = id => typeof id === "string" && /^[0-9a-f]{1,64}$/.test(id);
 export const BUILDS_MAX = 200;
+export const FAVORITES_MAX = 500;
+export const PART_FAVORITES_MAX = 3000;
 export const BUILDS_FILE_MAX = 2 * 1024 * 1024;
 
 export function buildName(value) {
@@ -52,10 +54,10 @@ function normalize(value) {
     ...levels(raw),
     mode: MODES.includes(raw.mode) ? raw.mode : "pve",
     modeLevels: Object.fromEntries(MODES.slice(1).filter(m => record(modes[m])).map(m => [m, levels(modes[m])])),
-    recent: ids(raw.recent, 6), favorites: ids(raw.favorites, 500),
+    recent: ids(raw.recent, 6), favorites: ids(raw.favorites, FAVORITES_MAX),
     lang: typeof raw.lang === "string" && /^[a-z]{2}$/.test(raw.lang) ? raw.lang : "",
     setupModes: MODES.filter(m => list(raw.setupModes).includes(m)),
-    gameDir: "", partFavorites: ids(raw.partFavorites, 3000),
+    gameDir: "", partFavorites: ids(raw.partFavorites, PART_FAVORITES_MAX),
     builds: buildList(raw.builds),
     lastSeenVersion: typeof raw.lastSeenVersion === "string" && /^\d{1,4}(\.\d{1,4}){1,3}$/.test(raw.lastSeenVersion)
       ? raw.lastSeenVersion : "",
@@ -89,9 +91,13 @@ function newId() {
 }
 
 // 파일에는 조립의 네 칸만 담고 브라우저 안의 식별자는 내보내지 않는다.
-export function exportBuilds(builds) {
+export function exportBuilds({builds, favorites, partFavorites}) {
   return JSON.stringify({program: "ModBench", version: 1, builds: builds.map(({name, gun, code, saved}) =>
-    ({name, gun, code, saved}))});
+    ({name, gun, code, saved})), favorites, partFavorites});
+}
+
+export function hasFileData({builds, favorites, partFavorites}) {
+  return !!(builds.length || favorites.length || partFavorites.length);
 }
 
 export function parseBuilds(text) {
@@ -100,20 +106,32 @@ export function parseBuilds(text) {
   if (!record(file) || file.program !== "ModBench" || file.version !== 1 || !Array.isArray(file.builds)) {
     throw new Error("invalidFile");
   }
-  if (!file.builds.length) throw new Error("emptyFile");
   if (file.builds.length > BUILDS_MAX) throw new Error("full");
-  return file.builds.map(raw => {
+  const builds = file.builds.map(raw => {
     if (!record(raw) || !Number.isFinite(raw.saved) || raw.saved < 0) throw new Error("invalidFile");
     const build = validBuild({...raw, id: "0"});
     if (!build) throw new Error("invalidFile");
     const {name, gun, code, saved} = build;
     return {name, gun, code, saved};
   });
+  // 이전 형식에는 즐겨찾기 칸이 없다. 있는 칸은 모든 항목을 검사한다.
+  const readFavorites = key => {
+    if (!Object.hasOwn(file, key)) return [];
+    if (!Array.isArray(file[key]) || !file[key].every(validId)) throw new Error("invalidFile");
+    return [...new Set(file[key])];
+  };
+  const result = {builds, favorites: readFavorites("favorites"), partFavorites: readFavorites("partFavorites")};
+  if (!hasFileData(result)) throw new Error("emptyFile");
+  return result;
 }
 
 // 잠금 안에서 최신 목록의 개수를 확인하고, 같은 조립도 새로운 식별자로 뒤에 붙인다.
-export function appendBuilds(user, builds) {
+export function appendBuilds(user, {builds, favorites, partFavorites}) {
   if (user.builds.length + builds.length > BUILDS_MAX) throw new Error("full");
+  const mergedFavorites = [...new Set([...user.favorites, ...favorites])];
+  const mergedParts = [...new Set([...user.partFavorites, ...partFavorites])];
+  if (mergedFavorites.length > FAVORITES_MAX) throw new Error("favoritesFull");
+  if (mergedParts.length > PART_FAVORITES_MAX) throw new Error("partFavoritesFull");
   const ids = new Set(user.builds.map(b => b.id));
   const entries = builds.map(build => {
     let id;
@@ -121,7 +139,7 @@ export function appendBuilds(user, builds) {
     ids.add(id);
     return {...build, id};
   });
-  return {builds: [...user.builds, ...entries]};
+  return {builds: [...user.builds, ...entries], favorites: mergedFavorites, partFavorites: mergedParts};
 }
 
 // 다른 탭이 같은 조립을 고치거나 지웠으면 열었을 때의 값으로 덮지 않는다.
