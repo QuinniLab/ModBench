@@ -36,9 +36,21 @@ export function browserRecord(key, value) {
   });
 }
 
-const access = value => browserRecord("snapshot", value);
+// PvE는 기존 저장 키를 유지한다. PvP와 시즌은 같은 원본·저장본·갱신 요청을 공유한다.
+export function modeCaches() {
+  const caches = new Map();
+  return mode => {
+    const source = mode === "pve" ? "pve" : "regular";
+    if (!caches.has(source)) {
+      const key = source === "pve" ? "snapshot" : "snapshot:regular";
+      const cache = dataCache(value => browserRecord(key, value), files => download(files, fetch, source));
+      caches.set(source, {cache, restored: cache.restore()});
+    }
+    return caches.get(source);
+  };
+}
 
-export function dataCache(storage = access, fetchFiles = download, now = Date.now) {
+export function dataCache(storage = value => browserRecord("snapshot", value), fetchFiles = download, now = Date.now) {
   let files = {}, checked = 0, revision = 0, wait = 0, next = 0;
   let pending, problem = "", partial = false, memory = false, outdated = false;
   async function restore() {

@@ -1,7 +1,9 @@
 import {record, list} from "./data.mjs";
 
 const KEY = "modbench:settings";
-const FIELDS = ["playerLevel", "traders", "recent", "favorites", "partFavorites", "builds", "lang", "setupModes"];
+export const MODES = ["pve", "pvp", "season"];
+const FIELDS = ["playerLevel", "traders", "recent", "favorites", "partFavorites", "builds", "lang",
+  "setupModes", "mode", "modeLevels", "lastSeenVersion"];
 const stored = (raw, user) => JSON.stringify({...raw, ...Object.fromEntries(FIELDS.map(k => [k, user[k]]))});
 export const validId = id => typeof id === "string" && id.length > 0 && [...id].length <= 64;
 const ids = (value, max) => [...new Set(list(value).filter(validId))].slice(0, max);
@@ -33,18 +35,46 @@ function buildList(value) {
   return [...builds.values()];
 }
 
-// settings._clean과 _view의 PvE 화면 값. 웹에서 쓰지 않는 칸은 기본값이다.
-export function clean(value) {
-  const raw = record(value) ? value : {};
+function levels(raw = {}) {
   const traders = record(raw.traders) ? Object.entries(raw.traders) : [];
   return {
     playerLevel: level(raw.playerLevel, 1000) ? raw.playerLevel : 15,
     traders: Object.fromEntries(traders.filter(([id, v]) => validId(id) && level(v, 10))),
+  };
+}
+
+// 저장할 때는 옛 PvE 칸을 그대로 둔다. 화면에 보낼 때만 현재 모드의 값으로 바꾼다.
+function normalize(value) {
+  const raw = record(value) ? value : {};
+  const modes = record(raw.modeLevels) ? raw.modeLevels : {};
+  return {
+    ...levels(raw),
+    mode: MODES.includes(raw.mode) ? raw.mode : "pve",
+    modeLevels: Object.fromEntries(MODES.slice(1).filter(m => record(modes[m])).map(m => [m, levels(modes[m])])),
     recent: ids(raw.recent, 6), favorites: ids(raw.favorites, 500),
     lang: typeof raw.lang === "string" && /^[a-z]{2}$/.test(raw.lang) ? raw.lang : "",
-    setupModes: ["pve", "pvp", "season"].filter(m => list(raw.setupModes).includes(m)),
-    mode: "pve", gameDir: "", partFavorites: ids(raw.partFavorites, 3000),
-    builds: buildList(raw.builds), lastSeenVersion: "",
+    setupModes: MODES.filter(m => list(raw.setupModes).includes(m)),
+    gameDir: "", partFavorites: ids(raw.partFavorites, 3000),
+    builds: buildList(raw.builds),
+    lastSeenVersion: typeof raw.lastSeenVersion === "string" && /^\d{1,4}(\.\d{1,4}){1,3}$/.test(raw.lastSeenVersion)
+      ? raw.lastSeenVersion : "",
+  };
+}
+
+export function clean(value) {
+  const {modeLevels, ...user} = normalize(value);
+  return user.mode === "pve" ? user : {...user, ...levels(modeLevels[user.mode])};
+}
+
+// 저장을 다시 시도할 때도 클릭 당시 모드에만 적용하고, 다른 탭에서 고친 나머지 레벨은 유지한다.
+export function levelChange(mode, body, {maxPlayerLevel, traders}) {
+  const player = level(body.playerLevel, maxPlayerLevel) ? body.playerLevel : null;
+  const changes = traders.filter(t => level(body.traders?.[t.id], t.maxLevel))
+    .map(t => [t.id, body.traders[t.id]]);
+  return user => {
+    const current = mode === "pve" ? user : levels(user.modeLevels[mode]);
+    const next = {playerLevel: player ?? current.playerLevel, traders: {...current.traders, ...Object.fromEntries(changes)}};
+    return mode === "pve" ? next : {modeLevels: {...user.modeLevels, [mode]: next}};
   };
 }
 
@@ -76,7 +106,7 @@ function read(store) {
   const text = store.getItem(KEY);
   let raw;
   try { raw = text === null ? {} : JSON.parse(text); } catch { raw = null; }
-  const user = clean(raw);
+  const user = normalize(raw);
   const broken = !record(raw) || FIELDS.some(k => Object.hasOwn(raw, k) &&
     JSON.stringify(raw[k]) !== JSON.stringify(user[k]));
   return {text, raw: record(raw) ? raw : {}, user, broken};
@@ -85,7 +115,7 @@ function read(store) {
 // 읽기부터 원본 보관·쓰기까지 탭 전체에서 한 번에 하나씩만 한다.
 // 잠금이나 보관을 쓸 수 없을 때도 읽은 조립은 보여 주되 저장 성공으로 처리하지 않는다.
 export function preferences(storage = () => localStorage, lock = fn => navigator.locks.request(KEY, fn)) {
-  let saved = clean({}), problem = "", recovered = false;
+  let saved = normalize({}), problem = "", recovered = false, readFailed = false;
   let pending = [];
   let backedUp = null;
   let needsRepair = false;
@@ -93,16 +123,18 @@ export function preferences(storage = () => localStorage, lock = fn => navigator
     const first = read(storage());
     saved = first.user;
     needsRepair = first.broken;
-  } catch { problem = "unsaved"; }
+  } catch { problem = "unsaved"; readFailed = true; }
 
   async function update(change, strict = false) {
     let rejected;
     try {
       return await lock(() => {
+        readFailed = true;
         const store = storage();
         const {text, raw, user, broken} = read(store);
+        readFailed = false;
         // 저장하지 못한 일반 설정 변경은 값이 아니라 동작을 다시 적용해 다른 탭의 변경을 지킨다.
-        saved = pending.reduce((now, again) => clean({...now, ...again(now)}), user);
+        saved = pending.reduce((now, again) => normalize({...now, ...again(now)}), user);
         if (broken && text !== backedUp) {
           let key = KEY + ":broken:" + Date.now();
           while (store.getItem(key) !== null) key += "-";
@@ -112,7 +144,7 @@ export function preferences(storage = () => localStorage, lock = fn => navigator
         }
         let next = saved;
         if (change) {
-          try { next = clean({...saved, ...change(saved)}); }
+          try { next = normalize({...saved, ...change(saved)}); }
           catch (error) { rejected = error; throw error; }
         }
         if (change || broken || pending.length) store.setItem(KEY, stored(raw, next));
@@ -127,7 +159,7 @@ export function preferences(storage = () => localStorage, lock = fn => navigator
       if (strict) throw new Error("unsaved");
       if (change) {
         const patch = change(saved);
-        saved = clean({...saved, ...patch});
+        saved = normalize({...saved, ...patch});
         if (!("builds" in patch)) pending.push(change);
       }
       return saved;
@@ -136,6 +168,7 @@ export function preferences(storage = () => localStorage, lock = fn => navigator
   return {
     get value() { return saved; },
     get problem() { return problem; },
+    get readFailed() { return readFailed; },
     ready: needsRepair ? update(null) : Promise.resolve(),
     update,
   };
