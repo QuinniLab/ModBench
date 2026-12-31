@@ -10,6 +10,7 @@ const ids = (value, max) => [...new Set(list(value).filter(validId))].slice(0, m
 const level = (v, max) => Number.isInteger(v) && v >= 1 && v <= max;
 const hexId = id => typeof id === "string" && /^[0-9a-f]{1,64}$/.test(id);
 export const BUILDS_MAX = 200;
+export const BUILDS_FILE_MAX = 2 * 1024 * 1024;
 
 export function buildName(value) {
   if (typeof value !== "string") return null;
@@ -85,6 +86,42 @@ export function language(query, saved, browser) {
 function newId() {
   const bytes = crypto.getRandomValues(new Uint8Array(8));
   return Array.from(bytes, n => n.toString(16).padStart(2, "0")).join("");
+}
+
+// 파일에는 조립의 네 칸만 담고 브라우저 안의 식별자는 내보내지 않는다.
+export function exportBuilds(builds) {
+  return JSON.stringify({program: "ModBench", version: 1, builds: builds.map(({name, gun, code, saved}) =>
+    ({name, gun, code, saved}))});
+}
+
+export function parseBuilds(text) {
+  let file;
+  try { file = JSON.parse(text); } catch { throw new Error("invalidFile"); }
+  if (!record(file) || file.program !== "ModBench" || file.version !== 1 || !Array.isArray(file.builds)) {
+    throw new Error("invalidFile");
+  }
+  if (!file.builds.length) throw new Error("emptyFile");
+  if (file.builds.length > BUILDS_MAX) throw new Error("full");
+  return file.builds.map(raw => {
+    if (!record(raw) || !Number.isFinite(raw.saved) || raw.saved < 0) throw new Error("invalidFile");
+    const build = validBuild({...raw, id: "0"});
+    if (!build) throw new Error("invalidFile");
+    const {name, gun, code, saved} = build;
+    return {name, gun, code, saved};
+  });
+}
+
+// 잠금 안에서 최신 목록의 개수를 확인하고, 같은 조립도 새로운 식별자로 뒤에 붙인다.
+export function appendBuilds(user, builds) {
+  if (user.builds.length + builds.length > BUILDS_MAX) throw new Error("full");
+  const ids = new Set(user.builds.map(b => b.id));
+  const entries = builds.map(build => {
+    let id;
+    do { id = newId(); } while (ids.has(id));
+    ids.add(id);
+    return {...build, id};
+  });
+  return {builds: [...user.builds, ...entries]};
 }
 
 // 다른 탭이 같은 조립을 고치거나 지웠으면 열었을 때의 값으로 덮지 않는다.

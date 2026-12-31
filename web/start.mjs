@@ -1,7 +1,8 @@
 // 윈도 화면 스크립트가 등록한 시작 처리보다 먼저 서버 호출과 웹에서 빠지는 기능을 연결한다.
 import {modeCaches} from "./cache.mjs";
 import {guns, gunDetails, maxLevel, userLevels} from "./catalog.mjs";
-import {preferences, language, validId, changeBuild, clean, levelChange, MODES, BUILDS_MAX} from "./settings.mjs";
+import {preferences, language, validId, changeBuild, clean, levelChange, MODES, BUILDS_MAX,
+  BUILDS_FILE_MAX, exportBuilds, parseBuilds, appendBuilds} from "./settings.mjs";
 import {calculate, stopCalculation, validate} from "./recommend-request.mjs";
 import {questSource} from "./quest-source.mjs";
 
@@ -58,7 +59,74 @@ const drawBuilds = window.renderBuilds, openShared = window.openSharedBuild;
 window.renderBuilds = () => {
   displayed = state.data?.settings.builds || [];
   drawBuilds();
+  const saveFile = dialogButton(t("web.exportBuilds"), "chip btn", downloadBuilds);
+  saveFile.disabled = !displayed.length;
+  const input = el("input");
+  input.type = "file";
+  input.accept = ".json,application/json";
+  input.hidden = true;
+  input.onchange = () => {
+    const file = input.files[0];
+    input.value = "";
+    if (file) importBuilds(file);
+  };
+  const importFile = dialogButton(t("web.importBuilds"), "chip btn", () => input.click());
+  // 버튼 셋은 한 묶음으로 오른쪽에 둬 하나만 다음 줄로 밀리지 않게 한다.
+  const tools = el("span", "build-tools");
+  tools.append(saveFile, importFile, $("builds").lastElementChild, input);
+  $("builds").append(tools);
 };
+
+async function syncBuilds() {
+  // 이미 누른 삭제 버튼이 기억한 원본은 해당 저장 처리가 끝날 때까지 유지한다.
+  while (pendingSaves) await saveQueue;
+  if (!state.data) return;
+  if (JSON.stringify(state.data.settings.builds) === JSON.stringify(prefs.value.builds)) return;
+  state.data.settings.builds = prefs.value.builds;
+  renderBuilds();
+}
+
+async function downloadBuilds() {
+  try {
+    await prefs.update(null, true);
+    await syncBuilds();
+    if (!prefs.value.builds.length) return alert(t("web.emptyFile"));
+    const blob = new Blob([exportBuilds(prefs.value.builds)], {type: "application/json"});
+    const url = URL.createObjectURL(blob);
+    const link = el("a");
+    link.href = url;
+    link.download = `modbench-builds-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } catch {
+    alert(t("web.exportFailed"));
+  }
+}
+
+async function importBuilds(file) {
+  try {
+    if (file.size > BUILDS_FILE_MAX) throw new Error("largeFile");
+    const builds = parseBuilds(await file.text());
+    await prefs.update(user => appendBuilds(user, builds), true);
+    await syncBuilds();
+    alert(t("web.importedBuilds", {n: builds.length}));
+  } catch (error) {
+    const keys = {invalidFile: "web.invalidFile", emptyFile: "web.emptyFile", largeFile: "web.largeFile",
+      full: "web.importFull", unsaved: "web.saveFailed"};
+    alert(t(keys[error.message] || "web.importFailed", {n: BUILDS_MAX}));
+  }
+}
+
+// 다른 탭에서 처음 조립을 저장하거나 마지막 조립을 지워도 버튼 상태를 맞춘다.
+window.addEventListener("storage", async event => {
+  if (event.key !== "modbench:settings" && event.key !== null) return;
+  try {
+    await prefs.update(null, true);
+    await syncBuilds();
+  } catch { /* 파일 버튼을 누르면 읽기 실패 안내를 보여 준다. */ }
+});
 window.openSharedBuild = (read, saved) => {
   editing = saved && displayed.find(b => b.id === saved.id);
   openShared(read, saved);

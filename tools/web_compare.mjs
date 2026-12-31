@@ -8,7 +8,8 @@ import {createContext, runInContext} from "node:vm";
 import {FILES, OPTIONAL, VERSION, prepare, download} from "../web/data.mjs";
 import {dataCache} from "../web/cache.mjs";
 import {guns, gunDetails, bestPrice} from "../web/catalog.mjs";
-import {clean, levelChange, language, preferences, changeBuild, validBuild, BUILDS_MAX} from "../web/settings.mjs";
+import {clean, levelChange, language, preferences, changeBuild, validBuild, BUILDS_MAX,
+  exportBuilds, parseBuilds, appendBuilds} from "../web/settings.mjs";
 import {recommend, front_2d} from "../web/recommend.mjs";
 import {validate, calculate, stopCalculation} from "../web/recommend-request.mjs";
 
@@ -299,8 +300,41 @@ async function storageChecks() {
   assert.equal(clean(saved).lastSeenVersion, "0.2.0");
   assert.equal("modeLevels" in clean(saved), false);
   assert.equal(preferences(store, lock).problem, "");
+  // 다른 탭에서 저장한 조립을 다시 읽고 파일에는 지정된 네 칸만 담는다.
+  await write(b, entry);
+  const exported = exportBuilds((await a.update(null, true)).builds);
+  const file = JSON.parse(exported);
+  assert.deepEqual(Object.keys(file), ["program", "version", "builds"]);
+  for (const build of file.builds) assert.deepEqual(Object.keys(build), ["name", "gun", "code", "saved"]);
+  const imported = parseBuilds(exported);
+  const latest = await write(b, entry);
+  const joined = await a.update(user => appendBuilds(user, imported), true);
+  assert.deepEqual(joined.builds.slice(0, latest.builds.length), latest.builds);
+  assert.deepEqual(JSON.parse(exportBuilds(joined.builds.slice(latest.builds.length))).builds, imported);
+  assert.equal(new Set(joined.builds.map(build => build.id)).size, joined.builds.length);
+  const again = await a.update(user => appendBuilds(user, imported), true);
+  assert.equal(again.builds.length, joined.builds.length + imported.length);
+  const unchanged = data.get(key);
+  for (const invalid of ["{", JSON.stringify({...file, program: "other"}), JSON.stringify({...file, version: 2}),
+    JSON.stringify({...file, builds: []}), JSON.stringify({...file, builds: [...imported, {name: "bad"}]}),
+    JSON.stringify({...file, builds: [{...imported[0], saved: "1"}]})]) {
+    assert.throws(() => parseBuilds(invalid));
+    assert.equal(data.get(key), unchanged);
+  }
+  blocked = true;
+  await assert.rejects(a.update(user => appendBuilds(user, imported), true), /unsaved/);
+  assert.equal(data.get(key), unchanged);
+  blocked = false;
   const many = Array.from({length: BUILDS_MAX}, (_, i) => ({...entry, id: i.toString(16), saved: 1}));
+  data.set(key, JSON.stringify({builds: many.slice(1)}));
+  const almostFull = data.get(key);
+  await assert.rejects(a.update(user => appendBuilds(user, imported), true), /full/);
+  assert.equal(data.get(key), almostFull);
+  assert.equal((await a.update(user => appendBuilds(user, imported.slice(0, 1)), true)).builds.length, BUILDS_MAX);
   data.set(key, JSON.stringify({builds: many}));
+  const fullBefore = data.get(key);
+  await assert.rejects(a.update(user => appendBuilds(user, imported), true), /full/);
+  assert.equal(data.get(key), fullBefore);
   await assert.rejects(write(a, entry), /full/);
   const full = await write(a, {...many[3], name: "B"}, many[3]);
   assert.equal(full.builds.length, BUILDS_MAX);
